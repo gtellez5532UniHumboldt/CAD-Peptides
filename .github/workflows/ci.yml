@@ -36,5 +36,6 @@ jobs:
       - name: Run isolated pytest suite (CPU / without downloading ESM-2 or ESMFold weights)
         env:
           PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: "."
         run: |
-          pytest -q tests/ -k "not test_safe_device_detection_and_real_esm2_embeddings_with_duckdb_cache and not test_real_esm2_zero_shot_masked_llr_conservation"
+          python -m pytest -q tests/ -k "not test_safe_device_detection_and_real_esm2_embeddings_with_duckdb_cache and not test_real_esm2_zero_shot_masked_llr_conservation"
