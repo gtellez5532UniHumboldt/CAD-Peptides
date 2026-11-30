@@ -75,6 +75,7 @@ try:
     from pymoo.core.problem import Problem  # type: ignore
     from pymoo.core.sampling import Sampling  # type: ignore
     from pymoo.indicators.hv import HV  # type: ignore
+    from pymoo.operators.selection.tournament import TournamentSelection  # type: ignore
     from pymoo.optimize import minimize as pymoo_minimize  # type: ignore
     from pymoo.util.ref_dirs import get_reference_directions  # type: ignore
 
@@ -2129,7 +2130,30 @@ def run_infill_mutator_nsga2(
                 n_part = _select_das_dennis_partitions(n_obj, pop_size)
                 ref_dirs = get_reference_directions("das-dennis", n_obj, n_partitions=n_part)
                 eff_pop = max(pop_size, len(ref_dirs))
-                pymoo_algo = NSGA3(ref_dirs=ref_dirs, pop_size=eff_pop, **common_ops)
+
+                def _det_nsga3_tournament(
+                    pop_arg: Any, P_arg: np.ndarray, random_state: Any = None, **kw_arg: Any
+                ) -> np.ndarray:
+                    rng_t = random_state if random_state is not None else np.random.default_rng(random_seed)
+                    S_out = np.zeros(P_arg.shape[0], dtype=int)
+                    for idx_p in range(P_arg.shape[0]):
+                        a_i, b_i = int(P_arg[idx_p, 0]), int(P_arg[idx_p, 1])
+                        cva = float(pop_arg[a_i].CV[0]) if hasattr(pop_arg[a_i].CV, "__len__") else float(pop_arg[a_i].CV)
+                        cvb = float(pop_arg[b_i].CV[0]) if hasattr(pop_arg[b_i].CV, "__len__") else float(pop_arg[b_i].CV)
+                        if cva < cvb:
+                            S_out[idx_p] = a_i
+                        elif cvb < cva:
+                            S_out[idx_p] = b_i
+                        else:
+                            S_out[idx_p] = a_i if float(rng_t.random()) < 0.5 else b_i
+                    return S_out[:, None]
+
+                pymoo_algo = NSGA3(
+                    ref_dirs=ref_dirs,
+                    pop_size=eff_pop,
+                    selection=TournamentSelection(func_comp=_det_nsga3_tournament),
+                    **common_ops,
+                )
                 algo_title = f"pymoo NSGA-III Discreto ({len(ref_dirs)} RefDirs"
             else:
                 pymoo_algo = NSGA2(pop_size=pop_size, **common_ops)
