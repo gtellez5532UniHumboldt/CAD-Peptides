@@ -1,0 +1,241 @@
+{
+  "terminal_modifications": {
+    "n_term": {
+      "Ac": {
+        "name": "Acetyl (N-terminal)",
+        "formula": "C2H2O",
+        "delta_mw": 42.0367,
+        "delta_charge_ph7_4": -1.0,
+        "smiles_prefix": "CC(=O)",
+        "biln_token": "ac",
+        "description": "Elimina la carga positiva del grupo alfa-amino N-terminal y estabiliza el macrodipolo helicoidal."
+      },
+      "For": {
+        "name": "Formyl (N-terminal)",
+        "formula": "CHO",
+        "delta_mw": 28.0101,
+        "delta_charge_ph7_4": -1.0,
+        "smiles_prefix": "O=C",
+        "biln_token": "for",
+        "description": "Formilación N-terminal común en péptidos bacterianos/mitocondriales."
+      },
+      "Myr": {
+        "name": "Myristoyl (C14 N-terminal)",
+        "formula": "C14H26O",
+        "delta_mw": 210.3558,
+        "delta_charge_ph7_4": -1.0,
+        "smiles_prefix": "CCCCCCCCCCCCCC(=O)",
+        "biln_token": "myr",
+        "description": "Lipidación N-terminal con ácido mirístico para anclaje hidrofóbico en membrana."
+      }
+    },
+    "c_term": {
+      "NH2": {
+        "name": "Amidation (C-terminal)",
+        "formula": "NH2 (-OH)",
+        "delta_mw": -0.9848,
+        "delta_charge_ph7_4": 1.0,
+        "smiles_suffix": "N",
+        "biln_token": "nh2",
+        "description": "Reemplaza el carboxilato (-COO-) por carboxamida (-CONH2), incrementando la carga neta en +1 y estabilizando la hélice alfa."
+      },
+      "OMe": {
+        "name": "Methyl Ester (C-terminal)",
+        "formula": "OCH3 (-OH)",
+        "delta_mw": 14.0266,
+        "delta_charge_ph7_4": 1.0,
+        "smiles_suffix": "OC",
+        "biln_token": "ome",
+        "description": "Esterificación metílica C-terminal que neutraliza la carga negativa terminal."
+      }
+    }
+  },
+  "non_natural_monomers": {
+    "Orn": {
+      "name": "L-Ornithine",
+      "canonical_aa": "K",
+      "mw_residue": 114.1472,
+      "delta_mw_vs_canonical": -14.0266,
+      "charge_ph7_4": 1.0,
+      "pka_sidechain": 10.76,
+      "eisenberg_hydrophobicity": -1.40,
+      "smiles": "NCCC[C@H](N)C(=O)O",
+      "category": "basic",
+      "description": "Análogo catiónico de Lisina con una cadena lateral un metileno más corta (3 C), resistente a proteasas."
+    },
+    "Dab": {
+      "name": "L-2,4-Diaminobutyric acid",
+      "canonical_aa": "K",
+      "mw_residue": 100.1206,
+      "delta_mw_vs_canonical": -28.0532,
+      "charge_ph7_4": 1.0,
+      "pka_sidechain": 10.40,
+      "eisenberg_hydrophobicity": -1.35,
+      "smiles": "NCC[C@H](N)C(=O)O",
+      "category": "basic",
+      "description": "Aminoácido catiónico de cadena corta (2 C) que reduce la hidrofobicidad manteniendo la carga positiva."
+    },
+    "Dap": {
+      "name": "L-2,3-Diaminopropionic acid",
+      "canonical_aa": "K",
+      "mw_residue": 86.094,
+      "delta_mw_vs_canonical": -42.0798,
+      "charge_ph7_4": 1.0,
+      "pka_sidechain": 9.60,
+      "eisenberg_hydrophobicity": -1.30,
+      "smiles": "NC[C@H](N)C(=O)O",
+      "category": "basic",
+      "description": "Aminoácido básico de cadena ultracorta (1 C)."
+    },
+    "Aib": {
+      "name": "2-Aminoisobutyric acid (alpha-methylalanine)",
+      "canonical_aa": "A",
+      "mw_residue": 85.106,
+      "delta_mw_vs_canonical": 14.0266,
+      "charge_ph7_4": 0.0,
+      "pka_sidechain": null,
+      "eisenberg_hydrophobicity": 0.72,
+      "smiles": "CC(C)(N)C(=O)O",
+      "category": "hydrophobic",
+      "description": "Fuerte inductor conformacional de hélice alfa y 3_10 por restricción estérica gem-dimetilo (Efecto Thorpe-Ingold)."
+    },
+    "Nle": {
+      "name": "L-Norleucine",
+      "canonical_aa": "L",
+      "mw_residue": 113.1594,
+      "delta_mw_vs_canonical": 0.0,
+      "charge_ph7_4": 0.0,
+      "pka_sidechain": null,
+      "eisenberg_hydrophobicity": 1.08,
+      "smiles": "CCCC[C@H](N)C(=O)O",
+      "category": "hydrophobic",
+      "description": "Isómero lineal de Leucina/Isoleucina y sustituto isostérico no oxidable de Metionina."
+    },
+    "Nva": {
+      "name": "L-Norvaline",
+      "canonical_aa": "V",
+      "mw_residue": 99.1328,
+      "delta_mw_vs_canonical": 0.0,
+      "charge_ph7_4": 0.0,
+      "pka_sidechain": null,
+      "eisenberg_hydrophobicity": 0.95,
+      "smiles": "CCC[C@H](N)C(=O)O",
+      "category": "hydrophobic",
+      "description": "Aminoácido alifático lineal de 3 carbonos en cadena lateral."
+    },
+    "Cha": {
+      "name": "L-Cyclohexylalanine",
+      "canonical_aa": "F",
+      "mw_residue": 153.224,
+      "delta_mw_vs_canonical": 6.0476,
+      "charge_ph7_4": 0.0,
+      "pka_sidechain": null,
+      "eisenberg_hydrophobicity": 1.35,
+      "smiles": "O=C(O)[C@@H](N)CC1CCCCC1",
+      "category": "hydrophobic",
+      "description": "Análogo saturado cicloalifático de Fenilalanina con alta hidrofobicidad."
+    },
+    "Cit": {
+      "name": "L-Citrulline",
+      "canonical_aa": "Q",
+      "mw_residue": 157.172,
+      "delta_mw_vs_canonical": 29.041,
+      "charge_ph7_4": 0.0,
+      "pka_sidechain": null,
+      "eisenberg_hydrophobicity": -0.85,
+      "smiles": "NC(=O)NCCC[C@H](N)C(=O)O",
+      "category": "polar_neutral",
+      "description": "Análogo polar neutro de Arginina con grupo ureido."
+    },
+    "Hyp": {
+      "name": "4-Hydroxy-L-proline",
+      "canonical_aa": "P",
+      "mw_residue": 113.115,
+      "delta_mw_vs_canonical": 15.999,
+      "charge_ph7_4": 0.0,
+      "pka_sidechain": null,
+      "eisenberg_hydrophobicity": -0.35,
+      "smiles": "O=C(O)[C@@H]1C[C@H](O)CN1",
+      "category": "polar_neutral",
+      "description": "Prolina hidroxilada."
+    },
+    "dK": {
+      "name": "D-Lysine",
+      "canonical_aa": "K",
+      "mw_residue": 128.1738,
+      "delta_mw_vs_canonical": 0.0,
+      "charge_ph7_4": 1.0,
+      "pka_sidechain": 10.53,
+      "eisenberg_hydrophobicity": -1.50,
+      "smiles": "NCCCC[C@@H](N)C(=O)O",
+      "category": "basic",
+      "is_d_enantiomer": true,
+      "description": "Enantiómero D de Lisina; incrementa resistencia a proteasas."
+    },
+    "dR": {
+      "name": "D-Arginine",
+      "canonical_aa": "R",
+      "mw_residue": 156.1872,
+      "delta_mw_vs_canonical": 0.0,
+      "charge_ph7_4": 1.0,
+      "pka_sidechain": 12.48,
+      "eisenberg_hydrophobicity": -2.53,
+      "smiles": "NC(=N)NCCC[C@@H](N)C(=O)O",
+      "category": "basic",
+      "is_d_enantiomer": true,
+      "description": "Enantiómero D de Arginina."
+    },
+    "dL": {
+      "name": "D-Leucine",
+      "canonical_aa": "L",
+      "mw_residue": 113.1594,
+      "delta_mw_vs_canonical": 0.0,
+      "charge_ph7_4": 0.0,
+      "pka_sidechain": null,
+      "eisenberg_hydrophobicity": 1.06,
+      "smiles": "CC(C)C[C@@H](N)C(=O)O",
+      "category": "hydrophobic",
+      "is_d_enantiomer": true,
+      "description": "Enantiómero D de Leucina."
+    },
+    "dF": {
+      "name": "D-Phenylalanine",
+      "canonical_aa": "F",
+      "mw_residue": 147.1764,
+      "delta_mw_vs_canonical": 0.0,
+      "charge_ph7_4": 0.0,
+      "pka_sidechain": null,
+      "eisenberg_hydrophobicity": 1.19,
+      "smiles": "O=C(O)[C@H](N)Cc1ccccc1",
+      "category": "hydrophobic",
+      "is_d_enantiomer": true,
+      "description": "Enantiómero D de Fenilalanina."
+    },
+    "dA": {
+      "name": "D-Alanine",
+      "canonical_aa": "A",
+      "mw_residue": 71.0794,
+      "delta_mw_vs_canonical": 0.0,
+      "charge_ph7_4": 0.0,
+      "pka_sidechain": null,
+      "eisenberg_hydrophobicity": 0.62,
+      "smiles": "C[C@H](N)C(=O)O",
+      "category": "hydrophobic",
+      "is_d_enantiomer": true,
+      "description": "Enantiómero D de Alanina."
+    },
+    "dW": {
+      "name": "D-Tryptophan",
+      "canonical_aa": "W",
+      "mw_residue": 186.213,
+      "delta_mw_vs_canonical": 0.0,
+      "charge_ph7_4": 0.0,
+      "pka_sidechain": null,
+      "eisenberg_hydrophobicity": 0.81,
+      "smiles": "O=C(O)[C@H](N)Cc1c[nH]c2ccccc12",
+      "category": "hydrophobic",
+      "is_d_enantiomer": true,
+      "description": "Enantiómero D de Triptófano."
+    }
+  }
+}

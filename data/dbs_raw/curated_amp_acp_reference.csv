@@ -1,0 +1,54 @@
+db_id,name,sequence,source_db,activity_category,target_organisms,reported_mic_um,reported_ic50_um,reported_hc50_um
+APD_AP00310,LL-37 (Cathelicidin),LLGDFFRKSKEKIGKEFKRIVQRIKDFLRNLVPRTES,APD3,Dual AMP+ACP,E. coli / S. aureus / Colon & Gastric carcinoma,4.2,12.5,110.0
+APD_AP00144,Magainin-2,GIGKFLHSAKKFGKAFVGEIMNS,APD3,Dual AMP+ACP,E. coli / S. aureus / Melanoma & Bladder cancer,6.5,18.0,250.0
+APD_AP00133,Cecropin-A,KWKLFKKIEKVGQNIRDGIIKAGPAVAVVGQATQIAK,APD3,Dual AMP+ACP,Gram-negative bacteria / Leukemia & Lymphoma,2.1,14.2,320.0
+APD_AP00134,Cecropin-B,KWKVFKKIEKMGRNIRNGIVKAGPAIAVLGEAKAL,APD3,Dual AMP+ACP,P. aeruginosa / E. coli / Ovarian & Lung carcinoma,1.8,11.0,290.0
+APD_AP00013,Aurein-1.2,GLFDIIKKIAESF,APD3,Dual AMP+ACP,S. aureus / Glioblastoma / Breast MCF-7,12.0,21.5,185.0
+APD_AP00192,Dermaseptin-B2,GLWSKIKEVGKEAAKAAAKAAGKAALGAVSEAV,APD3,Dual AMP+ACP,Bacteria / Fungi / Prostate PC-3 & Breast MDA-MB-231,2.5,6.8,210.0
+DRAMP_01201,Phylloseptin-PHa,FLSLIPHAINAVSAIAKHN,DRAMP,Dual AMP+ACP,S. aureus / E. coli / Breast cancer,8.0,22.0,160.0
+DRAMP_01202,Phylloseptin-1,FLSLIPHAINAVSTLVHHF,DRAMP,AMP,S. aureus / P. aeruginosa / C. albicans,6.4,29.0,145.0
+DRAMP_01310,Brevinin-2R,KLKNFAKGVAQSLLNKASCKLSGQC,DRAMP,Dual AMP+ACP,Jurkat T-leukemia / MCF-7 / L929 low toxicity,4.5,9.8,240.0
+DRAMP_01405,Ranatuerin-2PLx,GIMDTVKNVAKNLAGQLLDKLKCKITAC,DRAMP,Dual AMP+ACP,S. aureus / Prostate PC-3 / Melanoma,7.2,19.5,190.0
+DRAMP_01512,Chrysophsin-1,FFGWLIKGAIHAGKAIHGLIHRRRH,DRAMP,Dual AMP+ACP,E. coli / S. aureus / HeLa / HT-29,1.6,7.5,125.0
+DRAMP_01513,Chrysophsin-2,FFGWLIRGAIHAGKAIHGLIHRRRH,DRAMP,Dual AMP+ACP,Broad-spectrum bacteria / Tumor cell lines,1.5,7.2,128.0
+DRAMP_01514,Chrysophsin-3,FIGLLISAGKAIHDLIRRRH,DRAMP,Dual AMP+ACP,E. coli / S. aureus / Low hemolysis,3.2,11.4,220.0
+CPPD_00101,Buforin-IIb,RAGLQFPVGRLLRRLLRRLLR,CancerPPD,Dual AMP+ACP,60 NCI human tumor cell lines / Mitochondria apoptosis,3.0,5.2,350.0
+CPPD_00102,LTX-315 (Oncopore),KKWWKKWDIP,CancerPPD,ACP,Melanoma / Sarcoma / Immunogenic cell death,15.0,8.5,280.0
+CPPD_00103,K6L9 (Amphipathic ACP),LKLLKKLLKKLLKLL,CancerPPD,Dual AMP+ACP,Prostate / Breast / Melanoma xenografts,2.8,6.0,130.0
+CPPD_00104,PTP-7 (Lytic ACP),FLGALFKALSKLL,CancerPPD,ACP,Lung A549 / Breast MCF-7,9.5,10.2,165.0
+CPPD_00105,A9K-ACP,KLAKLAKKLAKLAK,CancerPPD,ACP,Mitochondrial membrane disruption / HeLa / MCF-7,6.0,7.8,310.0
+CPPD_00106,P18 (Cecropin-Magainin Hybrid),KWKLFKKIPKFLHLAKKF,CancerPPD,Dual AMP+ACP,Melanoma / Jurkat / E. coli / B. subtilis,1.9,5.5,275.0
+CPPD_00107,CA-MA-2 (Hybrid ACP),KWKLFKKIGIGKFLHSAKKF,CancerPPD,Dual AMP+ACP,Lung / Breast / Bacteria without hemolysis,2.2,6.4,260.0
+CPPD_00108,Temporin-1CEa,FVDLKKIANIINSIFGK,CancerPPD,Dual AMP+ACP,Breast MCF-7 / MDA-MB-231 / Melanoma A375,5.8,13.5,170.0
+CPPD_00109,Citropin-1.1,GLFDVIKKVASVIGGL,CancerPPD,Dual AMP+ACP,60 NCI cancer lines / S. aureus,8.5,16.0,155.0
+CPPD_00110,Gaegurin-4,GIMSIVKDVAKTAAKEAAKGALSTLSCKLAKTC,CancerPPD,Dual AMP+ACP,Breast & Prostate carcinoma / Gram-positive,4.0,12.0,205.0
+CPPD_00111,Hymenochirin-1B,IKLSPETKDNLKKVLKGAIKGAIAVAKMV,CancerPPD,Dual AMP+ACP,A549 / MDA-MB-231 / HT-29 / MRSA,3.4,9.3,188.0
+CPPD_00112,Pelophylaxin-1,FLGALWNVAKSVF,CancerPPD,ACP,Hepatoma HepG2 / Cervical HeLa,11.0,14.8,195.0
+CPPD_00113,Maximin-3,GIGGKILSGLKTALKGAAKELASTYLH,CancerPPD,Dual AMP+ACP,Tumor cell lines / HIV / Bacteria,4.8,11.6,178.0
+CPPD_00114,BMAP-28,GGLRSLGRKILRAWKKYGPIIVPIIRI,CancerPPD,Dual AMP+ACP,Leukemia U937 / K562 / Broad-spectrum AMP,2.0,6.9,115.0
+CPPD_00115,Ascaphin-8,GFKDLLKGAAKALVKTVLF,CancerPPD,Dual AMP+ACP,HepG2 / L929 / E. coli / S. aureus,3.5,10.5,132.0
+CPPD_00116,XT-7 (Xenopus Peptide),GLLGPLLKIAAKVGSNLL,CancerPPD,Dual AMP+ACP,Hepatoma / Breast / Candida,6.2,15.2,162.0
+APD_AP00146,Melittin (Bee Venom Control),GIGAVLKVLTTGLPALISWIKRKRQQ,APD3,Hemolytic/Toxic,Strong nonspecific lytic toxin / Erythrocytes,1.2,2.5,4.5
+DBAASP_00912,Mastoparan (Wasp Venom),INLKALAALAKKIL,DBAASP,Hemolytic/Toxic,Erythrocyte lysis / Mast cell degranulation,3.8,8.0,22.0
+DBAASP_00915,Pardaxin-P4,GFFALIPKIISSPLFKTLLSAVGSALSSSGGQE,DBAASP,Hemolytic/Toxic,Pore-forming neurotoxin / High hemolysis,4.5,9.0,28.0
+DBAASP_00918,Bombolitin-III,IKIMDILAKLGKVLAHV,DBAASP,Hemolytic/Toxic,Strong hemolytic amphipathic venom peptide,5.2,11.0,19.5
+DBAASP_00921,Crabrolin,FLPLILRKIVTAL,DBAASP,Hemolytic/Toxic,Hemolytic venom peptide,6.0,14.0,32.0
+DBAASP_00925,Delta-Hemolysin,MAQDIISTIGDLVKWIIDTVNKFTKK,DBAASP,Hemolytic/Toxic,Erythrocyte membrane lysis,4.0,10.5,14.0
+APD_AP00150,Indolicidin,ILPWKWPWWPWRR,APD3,AMP,E. coli / S. aureus / HIV-1 integrase,4.0,26.0,98.0
+APD_AP00205,Pleurocidin,GWGSFFKKAAHVGKHVGKAALTHYL,APD3,Dual AMP+ACP,E. coli / S. aureus / Breast & Myeloma cells,2.2,10.8,235.0
+APD_AP00221,Moronecidin,FFHHIFRGIVHVGKTIHRLVTG,APD3,Dual AMP+ACP,Gram-positive & Gram-negative / Tumor lines,2.9,12.4,198.0
+APD_AP00280,Dicentracin,FFHHIFRGIVHVGKTIHKLVTG,APD3,AMP,Marine & human bacterial pathogens,3.1,21.0,210.0
+APD_AP00355,Piscidin-1,FFHHIFRGIVHVGKTIHRLVTG,APD3,Dual AMP+ACP,MRSA / HeLa /MDA-MB-231 / HT-29,2.4,9.6,140.0
+APD_AP00412,Clavanin-A,VFQFLGKIIHHVGNFVHGFSHVF,APD3,AMP,pH-dependent AMP / S. aureus / E. coli,4.5,28.0,285.0
+APD_AP00488,Styelin-D,GWLRKAAKSVGKFYYKHKYYIKAAWQIGKHAL,APD3,Dual AMP+ACP,MRSA / P. aeruginosa / Tumor cells,1.8,8.9,138.0
+DRAMP_02101,Temporin-L,FVQWFSKFLGRIL,DRAMP,Hemolytic/Toxic,Bacteria / High hemolytic activity,3.0,11.5,38.0
+DRAMP_02105,Temporin-A,FLPLIGRVLSGIL,DRAMP,AMP,Gram-positive cocci / S. aureus / Enterococcus,4.2,25.0,135.0
+DRAMP_02210,Esculentin-1a(1-21),GIFSKLAGKKIKNLLISGLKG,DRAMP,Dual AMP+ACP,P. aeruginosa biofilm / Lung carcinoma,1.7,9.4,245.0
+DRAMP_02315,Alyteserin-2a,ILGKLLSTAAGLLSNL,DRAMP,AMP,Gram-negative bacteria,11.0,32.0,190.0
+CAMPR4_00501,IDR-1018 (Innate Defense),VRLIVAVRIWRR,CAMPr4,AMP,Biofilm eradication / Immunomodulatory AMP,3.5,27.0,295.0
+CAMPR4_00502,WLBU2 (Engineered Amphipathic),RRWVRRVRRWVRRVVRVVRRWVRR,CAMPr4,Dual AMP+ACP,ESKAPE pathogens / Ovarian & Lung tumor lines,1.4,6.2,180.0
+CAMPR4_00503,D-LAK120-A,KKLALALAKKWLALAK,CAMPr4,Dual AMP+ACP,Lung A549 / P. aeruginosa / S. aureus,2.1,7.4,215.0
+CAMPR4_00504,G3 (Designed Helical AMP),GIIKKIIIKKI,CAMPr4,Dual AMP+ACP,Colorectal HCT-116 / E. coli / MRSA,3.2,9.8,230.0
+CAMPR4_00505,BP100 (Short Cecropin-Melittin),KKLFKKILKYL,CAMPr4,Dual AMP+ACP,Plant & human bacteria / HeLa,2.8,11.2,205.0
+CAMPR4_00506,HPRP-A1 (Helicobacter Derived),FKKLKKLFSKLWNWK,CAMPr4,Dual AMP+ACP,Gastric & Colon cancer / Bacteria / Fungi,2.5,8.1,168.0
+CAMPR4_00507,SVS-1 (Beta-Hairpin ACP),KVKVKVKVDPLPTKVKVKVK,CAMPr4,ACP,Lung A549 / Epidermoid KB / MCF-7,18.0,7.6,340.0

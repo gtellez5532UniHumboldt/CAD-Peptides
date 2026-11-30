@@ -1,0 +1,59 @@
+# Python environments & bytecode
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# Secrets & local environment config
+.env
+.env.*
+*.pem
+*.key
+
+# Local analytical databases, caches & private wet-lab/session data
+data/peptide_vault.*
+data/wetlab_assays.*
+data/cache/
+data/sessions/
+data/models/
+
+# Large model weights & binary artifacts (never commit to Git)
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.onnx
+*.joblib
+*.pkl
+*.h5
+*.parquet
+*.duckdb
+*.duckdb.wal
+*.sqlite
+*.sqlite3
+
+# Generated exports & temporary files
+*.zip
+*.pdf
+*.tmp
+*.log
+
+# Internal AI development, draft research notes & OS metadata
+.agents/
+odd/
+GEMINI.md
+docs/architecture_research.md
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

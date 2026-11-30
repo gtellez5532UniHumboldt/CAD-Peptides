@@ -1,0 +1,15 @@
+# CAD-Peptides — Optional ML, PLM/CLM, Uncertainty & 3D Stack (Phase 2/3)
+# Pinned for Python 3.11 + NVIDIA Pascal/Ampere/Ada CUDA 12.4 compatibility (e.g., GTX 1080 Ti sm_61):
+#   pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cu124
+torch>=2.5.0,<2.6.0
+transformers>=4.46.0,<5.0.0
+lightgbm>=4.3.0
+mapie>=0.8.6
+optuna>=3.6.0
+py3Dmol>=2.1.0
+stmol>=0.0.9
+
+# Optional external peptide CLI / specialized packages (graceful fallback in src/):
+# pyagadir (git+https://github.com/mengqvist/AGADIR.git)
+# pyPept (git+https://github.com/Boehringer-Ingelheim/pyPept.git)
+# anticp2 / toxinpred3 / hemopi2 / macrel / PyAMPA

@@ -1,0 +1,24 @@
+# CAD-Peptides — Core & Scientific Stack (Python 3.11/3.12)
+streamlit>=1.48.0
+plotly>=5.20.0
+numpy>=1.26.0,<3.0.0
+pandas>=2.1.0
+scipy>=1.11.0
+scikit-learn>=1.4.0
+pydantic>=2.6.0
+pytest>=8.0.0
+
+# Bioinformatics & Cheminformatics
+biopython>=1.83
+rdkit>=2024.3.1
+
+# Database, HTTP, Dimensionality Reduction, Optimization & Reporting
+duckdb>=1.0.0
+httpx>=0.27.0
+minisom>=2.3.1
+umap-learn>=0.5.6
+pymoo>=0.6.1
+matplotlib>=3.8.0
+reportlab>=4.1.0
+
+# See requirements-ml.txt for optional Phase 2/3 PLM, CLM, Conformal Prediction & 3D packages.

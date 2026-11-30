@@ -1,0 +1,25 @@
+CAD-Peptides (Characterize, Analyze, Design & Predict Peptides)
+Copyright 2026 Germán Alberto Téllez Ramirez (https://orcid.org/0000-0002-3057-9290)
+Corporación Universitaria Empresarial Alexander Von Humboldt
+
+This product includes software developed at the Corporación Universitaria
+Empresarial Alexander Von Humboldt by Germán Alberto Téllez Ramirez.
+
+Licensed under the Apache License, Version 2.0 (the "License").
+You may obtain a copy of the License in the LICENSE file distributed with
+this repository or at http://www.apache.org/licenses/LICENSE-2.0.
+
+THIRD-PARTY SOFTWARE, MODELS, AND DATABASES:
+This project integrates open-source scientific libraries and optional external
+models/databases that remain governed by their respective licenses and terms
+of use. In particular:
+  - Optional ESMFold v1 weights (facebook/esmfold_v1, Meta Platforms, Inc.)
+    are NOT distributed in this repository and are governed by CC-BY-NC-4.0
+    (Non-Commercial use only) when downloaded from HuggingFace Hub.
+  - Offline HTML report bundles embed Plotly.js (MIT License, Plotly, Inc.).
+  - Public peptide databases (DBAASP v3, DRAMP, APD3, CancerPPD 2.0) and
+    optional external CLI tools remain the intellectual property of their
+    respective authors and institutions.
+
+See THIRD_PARTY_NOTICES.md and CITATIONS.md for complete license attributions
+and mandatory academic citations.

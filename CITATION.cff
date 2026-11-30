@@ -1,0 +1,38 @@
+cff-version: 1.2.0
+title: "CAD-Peptides: Characterize, Analyze, Design & Predict Amphipathic Alpha-Helical Antimicrobial and Anticancer Peptides"
+message: "If you use CAD-Peptides in academic research, please cite it using the metadata below and cite the underlying biophysical methods, databases, and optional models listed in CITATIONS.md."
+type: software
+authors:
+  - given-names: "Germán Alberto"
+    family-names: "Téllez Ramirez"
+    affiliation: "Corporación Universitaria Empresarial Alexander Von Humboldt"
+    orcid: "https://orcid.org/0000-0002-3057-9290"
+version: "1.0.0"
+date-released: "2026-11-30"
+license: "Apache-2.0"
+repository-code: "https://github.com/gtellez5532UniHumboldt/CAD-Peptides"
+url: "https://github.com/gtellez5532UniHumboldt/CAD-Peptides"
+keywords:
+  - antimicrobial peptides
+  - anticancer peptides
+  - rational peptide design
+  - amphipathic alpha-helix
+  - protein language models
+  - ESM-2
+  - conformal prediction
+  - multi-objective optimization
+  - SMS-EMOA
+  - NSGA-II
+  - MAP-Elites
+  - multiple sequence alignment
+  - active learning
+  - bioinformatics
+abstract: >-
+  CAD-Peptides (Characterize, Analyze, Design & Predict Peptides) is a modular,
+  closed-loop bioinformatics platform for rational design, physicochemical and
+  preclinical developability profiling, calibrated PLM/Conformal Prediction
+  functional screening, chemical-space topology mapping (UMAP/KDE Convex Hull),
+  discrete multi-objective evolutionary mutagenesis (NSGA-II), on-demand 3D
+  structural validation (ESMFold/PEP-FOLD4), and multi-target wet-lab Active
+  Learning (DBTL) of cationic amphipathic alpha-helical antimicrobial and
+  anticancer peptides.
