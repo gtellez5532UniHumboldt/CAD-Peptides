@@ -104,10 +104,15 @@ def test_pool_plm_evaluation_esm2_guide_and_ad_guarded_panel4(tmp_path):
     assert c1_rec.functional.acp_ci_low <= c1_rec.functional.acp_score <= c1_rec.functional.acp_ci_high
     assert c1_rec.functional.conservative_desirability <= c1_rec.functional.desirability_score + 0.05
 
-    # Guía posicional con ESM-2 zero-shot real
+    # Guía posicional con ESM-2 zero-shot real (o degradación elegante si torch/transformers no están instalados)
+    from src.embeddings_plm import HAS_TORCH, HAS_TRANSFORMERS
+
     guide_df = compute_positional_conservation_guide(c1_rec, use_esm2=True, plm_engine=eng)
-    assert "Conservación ESM-2" in guide_df.columns
-    assert "Top Mutaciones ESM-2 (LLR)" in guide_df.columns
+    if HAS_TORCH and HAS_TRANSFORMERS:
+        assert "Conservación ESM-2" in guide_df.columns
+        assert "Top Mutaciones ESM-2 (LLR)" in guide_df.columns
+    else:
+        assert "Guía Biofísica Heurística" in guide_df.columns
 
     # Motor A Modo 6: guía evolutiva zero-shot ESM-2
     cands_esm = run_physicochemical_intention_mutator(
