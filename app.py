@@ -17,6 +17,7 @@ Implementa en Sprints 1 y 2:
 
 from __future__ import annotations
 
+import copy
 import json
 import uuid
 from pathlib import Path
@@ -478,6 +479,7 @@ def _purge_dynamic_widget_keys() -> None:
         "m2_min_amp_slider",
         "m2_max_tox_slider",
         "m2_min_hc50_slider",
+        "m2_exclude_ood_chk",
     )
     for k in list(st.session_state.keys()):
         if k.startswith(prefixes) or k in exact_keys:
@@ -539,6 +541,128 @@ def reset_session_for_new_project(
         clear_3d=clear_3d,
         keep_3d_ids=None if clear_3d else [r.id for r in new_pool],
     )
+
+
+def _capture_undo_snapshot(action_label: str) -> None:
+    """Guarda una instantánea profunda del pool activo antes de una acción destructiva."""
+    st.session_state["_undo_pool_snapshot"] = {
+        "label": action_label,
+        "peptide_pool": copy.deepcopy(st.session_state.get("peptide_pool", [])),
+        "selected_peptide_ids": list(st.session_state.get("selected_peptide_ids", [])),
+        "active_generations": dict(st.session_state.get("active_generations", {})),
+        "project_name": str(st.session_state.get("project_name", "Proyecto_Demo_CAD_Peptides")),
+        "filter_config": copy.deepcopy(st.session_state.get("filter_config")),
+    }
+
+
+def _restore_undo_snapshot() -> bool:
+    """Restaura la instantánea previa del pool y limpia los trackers de widgets."""
+    snap = st.session_state.pop("_undo_pool_snapshot", None)
+    if not isinstance(snap, dict):
+        return False
+    restored_pool = list(snap.get("peptide_pool") or [])
+    st.session_state["peptide_pool"] = restored_pool
+    st.session_state["selected_peptide_ids"] = list(snap.get("selected_peptide_ids") or [])
+    st.session_state["active_generations"] = dict(snap.get("active_generations") or {})
+    st.session_state["project_name"] = str(snap.get("project_name") or st.session_state.get("project_name", ""))
+    if snap.get("filter_config") is not None:
+        st.session_state["filter_config"] = snap["filter_config"]
+    st.session_state["_pending_purge_widgets"] = True
+    st.session_state["_pending_session_name_sync"] = st.session_state["project_name"]
+    _clear_selection_trackers()
+    invalidate_derived_caches(keep_3d_ids=[r.id for r in restored_pool])
+    return True
+
+
+def _clear_pending_destructive_action() -> None:
+    st.session_state.pop("_pending_destructive_action", None)
+
+
+def _execute_destructive_action(pending: Dict[str, Any]) -> None:
+    """Ejecuta la acción destructiva confirmada dejando respaldo para deshacer."""
+    action = str(pending.get("action", ""))
+    curr_pool: List[PeptideRecord] = list(st.session_state.get("peptide_pool", []))
+    curr_cfg: FilterConfig = st.session_state["filter_config"]
+
+    if action == "delete_selected":
+        target_ids = list(pending.get("ids") or st.session_state.get("selected_peptide_ids", []))
+        _capture_undo_snapshot(f"Eliminar {len(target_ids)} seleccionada(s)")
+        kept_pool, n_del = delete_peptides_from_pool(curr_pool, target_ids)
+        if n_del > 0:
+            st.session_state["peptide_pool"] = kept_pool
+            st.session_state["selected_peptide_ids"] = []
+            st.session_state["_sb_last_synced_sel"] = ()
+            _clear_selection_trackers()
+            invalidate_derived_caches(keep_3d_ids=[r.id for r in kept_pool])
+    elif action == "restore_controls":
+        _capture_undo_snapshot("Restaurar controles")
+        reset_session_for_new_project(
+            new_project_name=st.session_state.get("project_name", "Proyecto_Demo_CAD_Peptides"),
+            load_controls=True,
+            custom_filter_cfg=curr_cfg,
+            clear_3d=True,
+        )
+    elif action == "clear_pool":
+        _capture_undo_snapshot(f"Vaciar pool ({len(curr_pool)})")
+        reset_session_for_new_project(
+            new_project_name=st.session_state.get("project_name", "Proyecto_Vacio"),
+            load_controls=False,
+            custom_filter_cfg=curr_cfg,
+            clear_3d=True,
+        )
+    elif action == "prune_non_viable":
+        all_viable = [r for r in curr_pool if r.functional.passes_exclusion_filters]
+        if all_viable:
+            n_removed = len(curr_pool) - len(all_viable)
+            _capture_undo_snapshot(f"Depurar pool (-{n_removed})")
+            st.session_state["peptide_pool"] = all_viable
+            st.session_state["selected_peptide_ids"] = [
+                rid for rid in st.session_state.get("selected_peptide_ids", [])
+                if rid in {r.id for r in all_viable}
+            ]
+            _clear_selection_trackers()
+            invalidate_derived_caches(keep_3d_ids=[r.id for r in all_viable])
+
+
+@st.dialog("Confirmar acción sobre el pool", on_dismiss=_clear_pending_destructive_action)
+def _render_destructive_action_dialog() -> None:
+    pending = st.session_state.get("_pending_destructive_action")
+    if not isinstance(pending, dict):
+        return
+    action = str(pending.get("action", ""))
+    pool_now: List[PeptideRecord] = st.session_state.get("peptide_pool", [])
+    n_gens = len({r.generation for r in pool_now})
+
+    if action == "delete_selected":
+        n_sel = len(pending.get("ids") or st.session_state.get("selected_peptide_ids", []))
+        st.warning(f"Se eliminarán **{n_sel} secuencia(s)** del pool activo ({len(pool_now)} totales).")
+    elif action == "restore_controls":
+        st.warning(
+            f"Se reemplazará el pool actual (**{len(pool_now)} péptidos** en **{n_gens} generación(es)**) "
+            "por los controles de referencia C0–C4."
+        )
+    elif action == "clear_pool":
+        st.warning(
+            f"Se vaciará completamente el pool activo (**{len(pool_now)} péptidos** en **{n_gens} generación(es)**)."
+        )
+    elif action == "prune_non_viable":
+        n_viable = sum(1 for r in pool_now if r.functional.passes_exclusion_filters)
+        n_drop = len(pool_now) - n_viable
+        st.warning(
+            f"Se eliminarán **{n_drop} péptido(s) excluidos** y se conservarán únicamente **{n_viable} viable(s)**."
+        )
+
+    st.caption("Podrás revertir esta acción inmediatamente desde el botón Deshacer en la barra lateral.")
+    col_d1, col_d2 = st.columns(2)
+    with col_d1:
+        if st.button("✅ Confirmar acción", type="primary", width="stretch", key="btn_dlg_confirm_destructive"):
+            _execute_destructive_action(pending)
+            _clear_pending_destructive_action()
+            st.rerun()
+    with col_d2:
+        if st.button("Cancelar", width="stretch", key="btn_dlg_cancel_destructive"):
+            _clear_pending_destructive_action()
+            st.rerun()
 
 
 def init_session_state() -> None:
@@ -733,14 +857,11 @@ with st.sidebar:
                 st.rerun()
         with col_sel_act2:
             if st.button("🗑️ Eliminar Sel.", width="stretch", key="btn_sb_delete_sel", help="Elimina del pool únicamente las secuencias marcadas"):
-                kept_pool, n_del = delete_peptides_from_pool(st.session_state["peptide_pool"], selected_ids)
-                if n_del > 0:
-                    st.session_state["peptide_pool"] = kept_pool
-                    st.session_state["selected_peptide_ids"] = []
-                    st.session_state["_sb_last_synced_sel"] = ()
-                    _clear_selection_trackers()
-                    invalidate_derived_caches(keep_3d_ids=[r.id for r in kept_pool])
-                    st.rerun()
+                st.session_state["_pending_destructive_action"] = {
+                    "action": "delete_selected",
+                    "ids": list(selected_ids),
+                }
+                st.rerun()
 
         with st.expander("🧪 Crear Nuevo Pool desde Selección", expanded=False):
             fork_proj_name = st.text_input(
@@ -825,23 +946,19 @@ with st.sidebar:
 
     col_sb1, col_sb2 = st.columns(2)
     with col_sb1:
-        if st.button("🔄 Restaurar Controles", width="stretch"):
-            reset_session_for_new_project(
-                new_project_name=st.session_state.get("project_name", "Proyecto_Demo_CAD_Peptides"),
-                load_controls=True,
-                custom_filter_cfg=cfg_sb,
-                clear_3d=True,
-            )
+        if st.button("🔄 Restaurar Controles", width="stretch", key="btn_sb_restore_controls"):
+            st.session_state["_pending_destructive_action"] = {"action": "restore_controls"}
             st.rerun()
     with col_sb2:
-        if st.button("🗑️ Vaciar Pool", width="stretch"):
-            reset_session_for_new_project(
-                new_project_name=st.session_state.get("project_name", "Proyecto_Vacio"),
-                load_controls=False,
-                custom_filter_cfg=cfg_sb,
-                clear_3d=True,
-            )
+        if st.button("🗑️ Vaciar Pool", width="stretch", key="btn_sb_clear_pool"):
+            st.session_state["_pending_destructive_action"] = {"action": "clear_pool"}
             st.rerun()
+
+    undo_snap = st.session_state.get("_undo_pool_snapshot")
+    if isinstance(undo_snap, dict):
+        if st.button(f"↩️ Deshacer: {undo_snap.get('label', 'último cambio')}", width="stretch", key="btn_sb_undo_pool"):
+            if _restore_undo_snapshot():
+                st.rerun()
 
     if filtered_pool:
         df_export_sb = records_to_dataframe(filtered_pool)
@@ -1749,13 +1866,43 @@ with tab_mod2:
             "Vida Media (Cavaco) y Selectividad"
         )
 
+        # Semáforo epistémico del pool visible
+        n_heur_m2 = sum(
+            1 for r in filtered_pool if r.functional.is_heuristic_fallback and not r.functional.is_experimental_ref
+        )
+        n_plm_in_m2 = sum(
+            1
+            for r in filtered_pool
+            if (not r.functional.is_heuristic_fallback) and r.functional.ad_status in ("In-Domain", "Borderline")
+        )
+        n_plm_ood_m2 = sum(
+            1
+            for r in filtered_pool
+            if (not r.functional.is_heuristic_fallback) and r.functional.ad_status == "Out-of-Domain"
+        )
+        n_exp_m2 = sum(
+            1 for r in filtered_pool if r.functional.is_experimental_ref or r.functional.experimental_reference is not None
+        )
+        ev_c1, ev_c2, ev_c3, ev_c4 = st.columns(4)
+        ev_c1.metric("⚠️ QSAR Heurístico Local", n_heur_m2)
+        ev_c2.metric("🧠 Conformal 90% (In/Border)", n_plm_in_m2)
+        ev_c3.metric("🚫 Out-of-Domain (AD)", n_plm_ood_m2)
+        ev_c4.metric("🧪 Ref. Experimental", n_exp_m2)
+        if n_heur_m2 > 0:
+            st.warning(
+                f"**Nivel de evidencia epistémica:** {n_heur_m2}/{len(filtered_pool)} péptido(s) visibles usan "
+                "únicamente **heurísticas QSAR locales deterministas** (`QSAR_Heuristic_Local`). "
+                "Ejecuta **🧠 Evaluar Pool (ESM-2 + Conformal 90%)** antes de seleccionar candidatos para síntesis."
+            )
+
         # 1. Estado de los 12 Conectores Predictivos Redundantes
+        conn_status = get_connectors_status()
+        all_connectors_heuristic = all(v["is_heuristic_only"] for v in conn_status.values())
         with st.expander(
             "🔌 Estado de la Batería de 12 Conectores Predictivos (`AntiCP2`, `MLACP2`, `xDeep-AcPEP`, "
             "`ACP-BC`, `ENNAACT`, `PyAMPA`, `Macrel`, `amPEPpy`, `CAMPr4`, `DBAASP-PGA`, `ToxinPred3`, `HemoPI2`)",
             expanded=False,
         ):
-            conn_status = get_connectors_status()
             conn_rows = [
                 {
                     "Conector": k,
@@ -1795,11 +1942,22 @@ with tab_mod2:
                 if loaded_suite is not None and loaded_suite.metadata:
                     meta = loaded_suite.metadata
                     cm = meta.get("cal_metrics", {})
+                    n_tr = int(meta.get("n_train", 0) or 0)
+                    n_cal = int(meta.get("n_cal", 0) or 0)
+                    acp_auc = cm.get("cal_acp_auroc", "-")
+                    amp_auc = cm.get("cal_amp_auroc", "-")
                     st.caption(
-                        f"Modelo calibrado: `n={meta.get('n_total')}` (`{meta.get('n_clusters')}` clústeres ≤40% id) | "
+                        f"Modelo calibrado: `n={meta.get('n_total')}` (`train={n_tr}`, `cal={n_cal}`, "
+                        f"`{meta.get('n_clusters')}` clústeres ≤40% id) | "
                         f"Cobertura objetivo: **{int(meta.get('coverage_target', 0.9)*100)}%** | "
+                        f"AUROC ACP/AMP: `{acp_auc}` / `{amp_auc}` | "
                         f"HC50 MAE cal: `{cm.get('cal_hc50_mae_um', '-')} µM` (cov `{cm.get('cal_hc50_coverage', '-')}`)"
                     )
+                    if 0 < n_tr < 160:
+                        st.warning(
+                            f"⚠️ **Tamaño muestral reducido (`n_train={n_tr} < 160`):** la suite usa regresión lineal/logística "
+                            "regularizada con intervalos conformales amplios; amplía la bóveda en Módulo 3 o ingesta datos *Wet-Lab*."
+                        )
             with col_plm2:
                 if st.button("🧠 Evaluar Pool (ESM-2 + Conformal 90%)", type="primary", width="stretch", key="btn_eval_plm_pool"):
                     with st.spinner("Calculando embeddings ESM-2 + Morgan y predicciones conformales..."):
@@ -1867,18 +2025,27 @@ with tab_mod2:
                 key="m2_min_hc50_slider",
             )
 
+        exclude_ood_ui = st.checkbox(
+            "🛡️ Excluir candidatos Out-of-Domain (AD) de Viables",
+            value=bool(getattr(cfg_current, "exclude_out_of_domain", True)),
+            key="m2_exclude_ood_chk",
+            help="Bloquea la etiqueta ✅ VIABLE para secuencias clasificadas fuera del Dominio de Aplicabilidad (AD).",
+        )
+
         active_filter_cfg = FilterConfig(
             min_acp_score=min_acp_ui,
             min_amp_prob=min_amp_ui,
             max_tox_hemo_sum=max_tox_hemo_ui,
             min_hc50_um=min_hc50_ui,
             targeting_mode=cfg_current.targeting_mode,
+            exclude_out_of_domain=exclude_ood_ui,
         )
         filters_changed = (
             abs(active_filter_cfg.min_acp_score - cfg_current.min_acp_score) > 1e-6
             or abs(active_filter_cfg.min_amp_prob - getattr(cfg_current, "min_amp_prob", 0.75)) > 1e-6
             or abs(active_filter_cfg.max_tox_hemo_sum - cfg_current.max_tox_hemo_sum) > 1e-6
             or abs(active_filter_cfg.min_hc50_um - cfg_current.min_hc50_um) > 1e-6
+            or bool(active_filter_cfg.exclude_out_of_domain) != bool(getattr(cfg_current, "exclude_out_of_domain", True))
         )
         st.session_state["filter_config"] = active_filter_cfg
 
@@ -1898,18 +2065,12 @@ with tab_mod2:
                 delta_color="normal" if viable_list else "inverse",
             )
             only_show_viable = st.checkbox("Mostrar solo candidatos VIABLES en la tabla", value=False)
-            if st.button("🧹 Depurar Pool (Conservar solo Viables)", width="stretch"):
+            if st.button("🧹 Depurar Pool (Conservar solo Viables)", width="stretch", key="btn_m2_prune_pool"):
                 all_viable = [
                     r for r in st.session_state["peptide_pool"] if r.functional.passes_exclusion_filters
                 ]
                 if all_viable:
-                    st.session_state["peptide_pool"] = all_viable
-                    st.session_state["selected_peptide_ids"] = [
-                        rid for rid in st.session_state.get("selected_peptide_ids", [])
-                        if rid in {r.id for r in all_viable}
-                    ]
-                    invalidate_derived_caches(keep_3d_ids=[r.id for r in all_viable])
-                    st.success(f"Pool depurado: se conservaron {len(all_viable)} candidatos viables.")
+                    st.session_state["_pending_destructive_action"] = {"action": "prune_non_viable"}
                     st.rerun()
                 else:
                     st.warning("Ningún péptido supera actualmente los filtros para depurar el pool.")
@@ -1977,6 +2138,11 @@ with tab_mod2:
 
         # 4. Comparación de Predictores Redundantes (5x ACP y 5x AMP)
         st.markdown("#### 🔬 Consenso y Comparación de Herramientas Redundantes (5 Modelos Anticáncer + 5 Modelos Antimicrobianos)")
+        if all_connectors_heuristic:
+            st.info(
+                "ℹ️ **Estimación QSAR heurística local:** Ningún predictor CLI externo (`AntiCP2`, `ToxinPred3`, etc.) "
+                "está instalado; estas barras comparan perfiles QSAR deterministas locales y no inferencia de modelos ML publicados."
+            )
         col_red_acp, col_red_amp = st.columns(2)
         with col_red_acp:
             fig_red_acp = plot_redundant_predictors_comparison(filtered_pool, domain="ACP")
@@ -2013,6 +2179,11 @@ with tab_mod2:
 
         # 6. Mapas de Calor de 6 Tejidos Tumorales (xDeep-AcPEP) y 11 Cepas Patógenas (PyAMPA)
         st.markdown("#### 🧫 Mapas de Actividad Específica por Tejido Tumoral (`xDeep-AcPEP`) y Cepa Microbiana (`PyAMPA`)")
+        if all_connectors_heuristic:
+            st.info(
+                "ℹ️ **Simulación heurística por tejido/cepa:** Sin adaptadores externos instalados, estos mapas aplican "
+                "desplazamientos paramétricos sobre la estimación QSAR base y deben interpretarse como guía exploratoria."
+            )
         col_t1, col_t2 = st.columns(2)
         with col_t1:
             fig_tissues = plot_xdeep_acpep_tissues_heatmap(filtered_pool)
@@ -3874,3 +4045,6 @@ with tab_manual:
         st.markdown(manual_md)
     else:
         st.warning(f"No se encontró el archivo de manual en {manual_path}.")
+
+if st.session_state.get("_pending_destructive_action"):
+    _render_destructive_action_dialog()

@@ -317,18 +317,12 @@ def _check_external_tool(
     cli_name: Optional[str] = None,
     has_adapter: bool = False,
 ) -> Tuple[bool, str]:
-    """Verifica disponibilidad real de un adaptador externo implementado (sin falsos positivos)."""
+    """Verifica disponibilidad real de un adaptador CLI externo implementado (sin falsos positivos)."""
     if not has_adapter:
         return False, "Heurística QSAR Local (Sin adaptador externo)"
     exe = shutil.which(cli_name or module_name)
     if exe:
         return True, f"CLI Batch ({Path(exe).name})"
-    try:
-        spec = importlib.util.find_spec(module_name)
-        if spec is not None:
-            return True, f"Python ({module_name})"
-    except Exception:
-        pass
     return False, "Heurística QSAR Local (CLI no instalado)"
 
 
@@ -1141,6 +1135,35 @@ def evaluate_peptide_functional(
     )
 
 
+def _apply_ad_penalties_to_conservative_desirability(
+    des_cons: float,
+    ad_status: str,
+) -> float:
+    """Aplica la penalización multiplicativa por Dominio de Aplicabilidad (AD)."""
+    if ad_status == "Out-of-Domain":
+        return des_cons * 0.65
+    if ad_status == "Borderline":
+        return des_cons * 0.88
+    return des_cons
+
+
+def _apply_ad_viability_guard(
+    passes: bool,
+    reasons: Sequence[str],
+    ad_status: str,
+    ad_distance: float,
+    filter_cfg: FilterConfig,
+) -> Tuple[bool, List[str]]:
+    """Registra y aplica el bloqueo por Out-of-Domain sin duplicar mensajes en `filter_reasons`."""
+    out_reasons = [r for r in reasons if not r.startswith("Fuera de Dominio de Aplicabilidad")]
+    eff_passes = bool(passes)
+    if ad_status == "Out-of-Domain":
+        out_reasons.append(f"Fuera de Dominio de Aplicabilidad (AD dist={ad_distance:.3f})")
+        if getattr(filter_cfg, "exclude_out_of_domain", True):
+            eff_passes = False
+    return eff_passes, out_reasons
+
+
 def apply_conformal_plm_result_to_record(
     record: PeptideRecord,
     conf_res: Any,
@@ -1195,10 +1218,7 @@ def apply_conformal_plm_result_to_record(
         weights=desirability_weights,
         targeting_mode=mode,
     )
-    if conf_res.ad_status == "Out-of-Domain":
-        des_cons *= 0.65
-    elif conf_res.ad_status == "Borderline":
-        des_cons *= 0.88
+    des_cons = _apply_ad_penalties_to_conservative_desirability(des_cons, conf_res.ad_status)
 
     passes, reasons = evaluate_viability_rules(
         acp_score=acp_score_cal,
@@ -1207,8 +1227,13 @@ def apply_conformal_plm_result_to_record(
         filter_cfg=cfg,
         amp_prob=amp_prob_cal,
     )
-    if conf_res.ad_status == "Out-of-Domain":
-        reasons = list(reasons) + [f"Fuera de Dominio de Aplicabilidad (AD dist={conf_res.ad_distance:.3f})"]
+    passes, reasons = _apply_ad_viability_guard(
+        passes=passes,
+        reasons=reasons,
+        ad_status=conf_res.ad_status,
+        ad_distance=conf_res.ad_distance,
+        filter_cfg=cfg,
+    )
 
     f.acp_score = acp_score_cal
     f.acp_ensemble_prob = round(acp_prob_cal, 3)
@@ -1328,9 +1353,14 @@ def apply_viability_filters_to_pool(
             filter_cfg=filter_cfg,
             amp_prob=amp_val,
         )
+        passes, reasons = _apply_ad_viability_guard(
+            passes=passes,
+            reasons=reasons,
+            ad_status=f.ad_status,
+            ad_distance=f.ad_distance,
+            filter_cfg=filter_cfg,
+        )
         f.passes_exclusion_filters = passes
-        if f.ad_status == "Out-of-Domain":
-            reasons = list(reasons) + [f"Fuera de Dominio de Aplicabilidad (AD dist={f.ad_distance:.3f})"]
         f.filter_reasons = reasons
 
         d_val, _ = compute_derringer_suich_desirability(
@@ -1344,7 +1374,9 @@ def apply_viability_filters_to_pool(
         )
         f.desirability_score = d_val
         if f.plm_model_id and f.hc50_ci_low > 0.0:
-            tox_hemo_ucb = min(2.0, f.tox_ci_high + min(0.98, 44.0 / (max(18.0, f.hc50_ci_low) + 15.0)))
+            ar_pen = float(f.anti_reward_hack_penalty)
+            hemo_ucb = float(np.clip(44.0 / (max(5.0, f.hc50_ci_low) + 15.0) + 0.2 * ar_pen, f.hemolysis_prob, 0.99))
+            tox_hemo_ucb = round(min(2.0, f.tox_ci_high + hemo_ucb), 3)
             d_cons, _ = compute_derringer_suich_desirability(
                 acp_score=f.acp_ci_low,
                 tox_hemo_sum=tox_hemo_ucb,
@@ -1354,6 +1386,7 @@ def apply_viability_filters_to_pool(
                 weights=desirability_weights,
                 targeting_mode=mode,
             )
+            d_cons = _apply_ad_penalties_to_conservative_desirability(d_cons, f.ad_status)
             f.conservative_desirability = round(float(d_cons), 3)
 
         if passes:
@@ -1375,21 +1408,45 @@ def suggest_next_best_action(
 ) -> str:
     """
     Decision Advisor: diagnostica el principal cuello de botella biofísico/funcional
-    del péptido y recomienda la siguiente acción concreta en Panel 0 o Panel 4.
+    del péptido y recomienda la siguiente acción concreta en Panel 0, Módulo 2 o Panel 4.
     """
     cfg = filter_cfg or FilterConfig()
     f = record.functional
     d = record.descriptors
     mode = getattr(cfg, "targeting_mode", "MIXED_DUAL")
+    amp_val = f.amp_ensemble_prob if f.amp_ensemble_prob > 0 else f.amp_probability
+    min_amp_thr = getattr(cfg, "min_amp_prob", 0.75)
 
     if d.length > 24:
         return "✂️ Panel 0 (Truncamiento): Secuencia > 24 aa; recortar a ventana 20–23 aa para evitar desajuste hidrofóbico."
     if f.hc50_um <= cfg.min_hc50_um or f.tox_hemo_sum >= cfg.max_tox_hemo_sum:
-        return "⚡ Panel 4 (Motor A — Modular Hidrofobicidad Apolar): Reducir residuos aromáticos/hidrofóbicos excesivos para subir HC50 > 120 µM."
-    if mode in ("MIXED_DUAL", "AMP_FOCUSED") and f.amp_ensemble_prob <= getattr(cfg, "min_amp_prob", 0.75):
-        return "⚡ Panel 4 (Motor A — Cationicidad Cara Polar K/R): Incrementar carga neta en hemisferio polar manteniendo μH."
+        return (
+            f"⚡ Panel 4 (Motor A — Modular Hidrofobicidad Apolar): Reducir residuos aromáticos/hidrofóbicos "
+            f"excesivos para subir HC50 > {cfg.min_hc50_um:.0f} µM (y Tox+Hemo < {cfg.max_tox_hemo_sum:.2f})."
+        )
+    if mode in ("MIXED_DUAL", "AMP_FOCUSED") and amp_val <= min_amp_thr:
+        return (
+            f"⚡ Panel 4 (Motor A — Cationicidad Cara Polar K/R): Incrementar carga neta en hemisferio polar "
+            f"manteniendo μH para superar Consenso AMP > {min_amp_thr:.2f}."
+        )
     if mode in ("MIXED_DUAL", "ACP_FOCUSED") and f.acp_score <= cfg.min_acp_score:
-        return "🎯 Panel 4 (Motor B — Infill NSGA-II): Extrapolar hacia zona de mayor μH y carga catiónica para elevar Score ACP > 2.5."
+        return (
+            f"🎯 Panel 4 (Motor B — Infill NSGA-II): Extrapolar hacia zona de mayor μH y carga catiónica "
+            f"para elevar Score ACP > {cfg.min_acp_score:.2f}."
+        )
+    if f.ad_status == "Out-of-Domain":
+        return (
+            "🚫 Panel 4 / Módulo 3 (Fuera de Dominio AD): Candidato alejado del espacio calibrado; "
+            "acercar a zona In-Domain antes de síntesis."
+        )
+    if not record.developability.developability_pass:
+        flags_txt = "; ".join(record.developability.summary_flags[:2]) or "revisar proteólisis/agregación/SPPS"
+        return f"🧪 Módulo 1 (Alerta de Desarrollabilidad): Mitigar antes de síntesis ({flags_txt})."
+    if f.is_heuristic_fallback and not f.is_experimental_ref:
+        return (
+            "🧠 Módulo 2 (Evaluar con ESM-2 + Conformal 90%): Supera filtros QSAR heurísticos; "
+            "validar incertidumbre Conformal y Dominio de Aplicabilidad (AD) antes de síntesis."
+        )
     if f.half_life_min < 12.0:
         return "⏱️ Panel 4 (Motor A — Mejorar Vida Media Cavaco) o Panel 0: Evaluar Ac-/NH2 o sustitución de Trp lábil."
     return "✅ Candidato óptimo: Listo para validación experimental o exportación."

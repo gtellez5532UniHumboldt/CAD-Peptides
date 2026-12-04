@@ -51,14 +51,31 @@ def test_panel0_ingest_and_sidebar_resets_have_no_widget_state_errors() -> None:
     p4_lock_widgets[0].select(first_opt).run()
     assert not at.exception, f"Panel 4 lock sync failed: {at.exception}"
 
-    # 3. Sidebar: Vaciar Pool (previously called _purge_dynamic_widget_keys post-instantiation)
+    # 3. Sidebar: Vaciar Pool requiere confirmación modal y soporta Deshacer (H-04)
+    count_before_clear = len(at.session_state["peptide_pool"])
     _find_button(at, "Vaciar Pool").click().run()
-    assert not at.exception, f"Vaciar Pool failed: {at.exception}"
+    assert not at.exception, f"Vaciar Pool dialog open failed: {at.exception}"
+    assert len(at.session_state["peptide_pool"]) == count_before_clear
+
+    _find_button(at, "Confirmar acción").click().run()
+    assert not at.exception, f"Vaciar Pool confirm failed: {at.exception}"
     assert len(at.session_state["peptide_pool"]) == 0
 
-    # 4. Sidebar: Restaurar Controles
+    _find_button(at, "Deshacer").click().run()
+    assert not at.exception, f"Deshacer failed: {at.exception}"
+    assert len(at.session_state["peptide_pool"]) == count_before_clear
+
+    # Confirmar Vaciar Pool nuevamente antes de Restaurar Controles
+    _find_button(at, "Vaciar Pool").click().run()
+    _find_button(at, "Confirmar acción").click().run()
+    assert len(at.session_state["peptide_pool"]) == 0
+
+    # 4. Sidebar: Restaurar Controles con confirmación modal
     _find_button(at, "Restaurar Controles").click().run()
-    assert not at.exception, f"Restaurar Controles failed: {at.exception}"
+    assert not at.exception, f"Restaurar Controles dialog open failed: {at.exception}"
+    assert len(at.session_state["peptide_pool"]) == 0
+    _find_button(at, "Confirmar acción").click().run()
+    assert not at.exception, f"Restaurar Controles confirm failed: {at.exception}"
     assert len(at.session_state["peptide_pool"]) == initial_count
     assert at.session_state["toggle_pool_Gen_0"] is True
 

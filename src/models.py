@@ -199,6 +199,7 @@ class FilterConfig:
     max_tox_hemo_sum: float = 0.7  # Suma prob. toxicidad + hemólisis < 0.7 (escala 0-2)
     min_hc50_um: float = 120.0  # HC50 predicha > 120 uM
     targeting_mode: str = "MIXED_DUAL"  # 'MIXED_DUAL', 'AMP_FOCUSED', 'ACP_FOCUSED'
+    exclude_out_of_domain: bool = True  # Bloquear viabilidad cuando AD == 'Out-of-Domain'
 
 
 @dataclass

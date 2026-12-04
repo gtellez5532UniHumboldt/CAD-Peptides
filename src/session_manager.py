@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from src.developability import compute_developability
 from src.descriptors_mod1 import compute_helical_vector
+from src.ingest_panel0 import load_monomer_dictionary
 from src.models import (
     ChemicalModInfo,
     DevelopabilityReport,
@@ -44,7 +45,10 @@ def _sanitize_session_name(name: str) -> str:
     return cleaned or f"sesion_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
 
-def _reconstruct_peptide_record(raw: Dict[str, Any]) -> PeptideRecord:
+def _reconstruct_peptide_record(
+    raw: Dict[str, Any],
+    monomer_dict: Optional[Dict[str, Any]] = None,
+) -> PeptideRecord:
     """Reconstruye un PeptideRecord tipado desde un diccionario deserializado (v1.0 o v2.0)."""
     if not isinstance(raw, dict):
         raise ValueError("Cada elemento de 'peptide_pool' debe ser un objeto JSON válido.")
@@ -126,11 +130,15 @@ def _reconstruct_peptide_record(raw: Dict[str, Any]) -> PeptideRecord:
         for pt in (hel_raw.get("wheel_points") or [])
     ]
     if not wheel_pts and canonical_seq:
+        eff_monomer_dict = monomer_dict if monomer_dict is not None else load_monomer_dictionary()
         recomputed = compute_helical_vector(
             canonical_seq,
             angle_step_deg=float(hel_raw.get("angle_step_deg", 100.0)),
+            window_size=int(hel_raw.get("mu_h_window_size", 11)) or 11,
             locked_positions=locked_positions,
+            chem_info=chem_info,
             non_natural_positions=nnaa_pos,
+            monomer_dict=eff_monomer_dict,
         )
         helical = recomputed
     else:
@@ -299,9 +307,11 @@ def deserialize_session_state(payload: Dict[str, Any]) -> Dict[str, Any]:
         max_tox_hemo_sum=float(f_raw.get("max_tox_hemo_sum", 0.7)),
         min_hc50_um=float(f_raw.get("min_hc50_um", 120.0)),
         targeting_mode=str(f_raw.get("targeting_mode", "MIXED_DUAL")),
+        exclude_out_of_domain=bool(f_raw.get("exclude_out_of_domain", True)),
     )
 
-    pool = [_reconstruct_peptide_record(item) for item in payload["peptide_pool"]]
+    monomer_dict = load_monomer_dictionary()
+    pool = [_reconstruct_peptide_record(item, monomer_dict=monomer_dict) for item in payload["peptide_pool"]]
 
     return {
         "schema_version": str(payload.get("schema_version", "1.0")),
