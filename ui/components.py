@@ -213,20 +213,56 @@ def sync_plotly_selection(
     id_list: Sequence[str],
     widget_key: str,
 ) -> None:
-    """Captura la selección de puntos/lazo en Plotly y sincroniza `selected_peptide_ids`."""
+    """Captura la selección de puntos/lazo en Plotly y sincroniza `selected_peptide_ids`.
+
+    Prioriza IDs reales presentes en `customdata` sobre `point_index` (inmune a
+    reordenamientos/multi-traza) y soporta deselección cuando el usuario limpia
+    el lazo/caja tras una selección previa en el mismo widget.
+    """
     if not event_state or not id_list:
         return
-    points = event_state.get("selection", {}).get("points", []) if isinstance(event_state, dict) else []
-    indices = sorted({int(pt["point_index"]) for pt in points if "point_index" in pt})
+    selection_obj = event_state.get("selection", {}) if hasattr(event_state, "get") else {}
+    points = selection_obj.get("points", []) if hasattr(selection_obj, "get") else []
+    valid_set = {str(x) for x in id_list}
+
+    chosen_ids: list[str] = []
+    seen: set[str] = set()
+    for pt in points:
+        if not hasattr(pt, "get"):
+            continue
+        cd = pt.get("customdata")
+        matched_from_cd: list[str] = []
+        if isinstance(cd, (list, tuple)):
+            matched_from_cd = [str(v) for v in cd if v is not None and str(v) in valid_set]
+        elif cd is not None and str(cd) in valid_set:
+            matched_from_cd = [str(cd)]
+
+        if matched_from_cd:
+            for pid in matched_from_cd:
+                if pid not in seen:
+                    seen.add(pid)
+                    chosen_ids.append(pid)
+            continue
+
+        if "point_index" in pt:
+            idx = int(pt["point_index"])
+            if 0 <= idx < len(id_list):
+                pid = str(id_list[idx])
+                if pid not in seen:
+                    seen.add(pid)
+                    chosen_ids.append(pid)
+
     prev_key = f"_prev_plt_{widget_key}"
-    prev_indices = st.session_state.get(prev_key, [])
-    if indices != prev_indices:
-        st.session_state[prev_key] = indices
-        if indices:
-            chosen_ids = [str(id_list[i]) for i in indices if 0 <= i < len(id_list)]
-            if chosen_ids != st.session_state.get("selected_peptide_ids", []):
+    prev_ids = list(st.session_state.get(prev_key, []))
+    if chosen_ids != prev_ids:
+        st.session_state[prev_key] = chosen_ids
+        if chosen_ids:
+            if chosen_ids != list(st.session_state.get("selected_peptide_ids", [])):
                 st.session_state["selected_peptide_ids"] = chosen_ids
                 st.rerun()
+        elif prev_ids and st.session_state.get("selected_peptide_ids"):
+            st.session_state["selected_peptide_ids"] = []
+            st.rerun()
 
 
 def sync_pool_plotly_customdata_selection(

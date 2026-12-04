@@ -85,3 +85,34 @@ def test_h14_reinject_mutants_deduplicates_by_canonical_and_mod_signature() -> N
     added = reinject_mutants_into_pool(pool, [cand])
     assert added == 0
     assert len(pool) == 1
+
+
+def test_h17_sync_plotly_selection_uses_customdata_id_and_supports_deselect(monkeypatch) -> None:
+    """H-17: sync_plotly_selection prioriza customdata ID sobre point_index y soporta deselección."""
+    from types import SimpleNamespace
+    import ui.components as components
+
+    rerun_calls: list[bool] = []
+    fake_st = SimpleNamespace(
+        session_state={},
+        rerun=lambda: rerun_calls.append(True),
+    )
+    monkeypatch.setattr(components, "st", fake_st)
+
+    # point_index=0 apunta a "id_A", pero customdata trae "id_B" (p. ej. multi-traza)
+    components.sync_plotly_selection(
+        event_state={"selection": {"points": [{"point_index": 0, "customdata": ["Péptido B", "id_B"]}]}},
+        id_list=["id_A", "id_B"],
+        widget_key="test_chart",
+    )
+    assert fake_st.session_state["selected_peptide_ids"] == ["id_B"]
+    assert len(rerun_calls) == 1
+
+    # Al limpiar la selección en el mismo gráfico, limpia selected_peptide_ids y recarga
+    components.sync_plotly_selection(
+        event_state={"selection": {"points": []}},
+        id_list=["id_A", "id_B"],
+        widget_key="test_chart",
+    )
+    assert fake_st.session_state["selected_peptide_ids"] == []
+    assert len(rerun_calls) == 2

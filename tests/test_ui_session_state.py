@@ -112,3 +112,66 @@ def test_all_multipage_views_render_without_exceptions() -> None:
     ):
         at.switch_page(page_rel).run()
         assert not at.exception, f"Exception rendering {page_rel}: {at.exception}"
+
+
+def test_mod2_targeting_profile_disables_irrelevant_slider_and_preserves_ood_guard() -> None:
+    """H-18 / H-09: El perfil terapéutico deshabilita el slider irrelevante y respeta el guard AD."""
+    at = AppTest.from_file(APP_PATH, default_timeout=45)
+    at.run()
+    at.switch_page("ui/pages/m2_functional.py").run()
+    assert not at.exception
+
+    assert at.checkbox(key="m2_exclude_ood_chk").value is True
+
+    targeting_sb = [sb for sb in at.sidebar.selectbox if "Objetivo terapéutico" in sb.label][0]
+    targeting_sb.select("AMP_FOCUSED").run()
+    assert not at.exception
+    assert at.slider(key="m2_min_acp_slider").disabled is True
+    assert at.slider(key="m2_min_amp_slider").disabled is False
+
+    targeting_sb = [sb for sb in at.sidebar.selectbox if "Objetivo terapéutico" in sb.label][0]
+    targeting_sb.select("ACP_FOCUSED").run()
+    assert not at.exception
+    assert at.slider(key="m2_min_acp_slider").disabled is False
+    assert at.slider(key="m2_min_amp_slider").disabled is True
+
+
+def test_mod3_hotspot_handoff_updates_panel4_motor_b_target_version() -> None:
+    """H-18 / H-06: Fijar un Hotspot en M3 incrementa infill_target_version y sincroniza Motor B en P4."""
+    at = AppTest.from_file(APP_PATH, default_timeout=45)
+    at.run()
+    at.switch_page("ui/pages/m3_database.py").run()
+    assert not at.exception
+
+    hotspot_btns = [btn for btn in at.button if "Fijar Punto Objetivo" in btn.label]
+    assert hotspot_btns, "Expected at least one hotspot button in M3."
+
+    hotspot_btns[0].click().run()
+    assert not at.exception
+    target_pt = at.session_state["infill_target_point"]
+    assert isinstance(target_pt, dict) and "net_charge_ph7_4" in target_pt
+    target_ver = int(at.session_state["infill_target_version"])
+    assert target_ver >= 1
+
+    at.switch_page("ui/pages/p4_mutator.py").run()
+    assert not at.exception
+    tx_inputs = [
+        ni for ni in at.number_input if (ni.key or "").startswith("mb_tx_") and (ni.key or "").endswith(f"_{target_ver}")
+    ]
+    assert tx_inputs, "No se encontró el number_input mb_tx_* versionado en Motor B."
+    assert abs(float(tx_inputs[0].value) - round(float(target_pt["net_charge_ph7_4"]), 2)) <= 0.05
+
+
+def test_panel5_upload_pdb_requires_file_and_warns_without_crashing() -> None:
+    """H-18 / H-08: En modo upload_pdb sin archivo subido, Panel 5 advierte sin hacer fallback silencioso."""
+    at = AppTest.from_file(APP_PATH, default_timeout=45)
+    at.run()
+    at.switch_page("ui/pages/p5_validation.py").run()
+    assert not at.exception
+
+    at.selectbox(key="p5_backend_3d").select("upload_pdb").run()
+    assert not at.exception
+    at.button(key="btn_run_p5_3d").click().run()
+    assert not at.exception
+    assert any(".pdb" in e.value.lower() or "archivo" in e.value.lower() for e in at.error)
+    assert not at.session_state["p5_structure_3d_reports"]
