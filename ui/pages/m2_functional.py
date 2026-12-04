@@ -281,11 +281,11 @@ else:
         or bool(active_filter_cfg.exclude_out_of_domain) != bool(getattr(cfg_current, "exclude_out_of_domain", True))
     )
     st.session_state["filter_config"] = active_filter_cfg
-
-    apply_viability_filters_to_pool(peptide_pool, filter_cfg=active_filter_cfg)
     if filters_changed:
         invalidate_derived_caches(keep_3d_ids=[r.id for r in peptide_pool])
         st.rerun()
+
+    apply_viability_filters_to_pool(peptide_pool, filter_cfg=active_filter_cfg)
     viable_list = [r for r in filtered_pool if r.functional.passes_exclusion_filters]
     excluded_list = [r for r in filtered_pool if not r.functional.passes_exclusion_filters]
 

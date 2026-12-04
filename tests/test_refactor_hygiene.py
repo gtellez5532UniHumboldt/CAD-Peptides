@@ -86,3 +86,32 @@ def test_predictor_runners_common_read_fasta_and_standalone_imports(tmp_path: Pa
             check=False,
         )
         assert proc.returncode == 0, f"{script} failed --help: {proc.stderr}"
+
+
+def test_update_selected_peptide_ids_dedup_and_no_noop_rerun() -> None:
+    from types import SimpleNamespace
+    from ui.state import update_selected_peptide_ids
+
+    reruns: list[bool] = []
+    fake_st = SimpleNamespace(session_state={}, rerun=lambda: reruns.append(True))
+
+    changed1 = update_selected_peptide_ids(["id_1", "id_1", "id_2"], source_tracker_key="_prev_t", st_mod=fake_st)
+    assert changed1 is True
+    assert fake_st.session_state["selected_peptide_ids"] == ["id_1", "id_2"]
+    assert len(reruns) == 1
+
+    # Repetir misma selección no debe disparar st.rerun()
+    changed2 = update_selected_peptide_ids(["id_1", "id_2"], source_tracker_key="_prev_t", st_mod=fake_st)
+    assert changed2 is False
+    assert len(reruns) == 1
+
+
+def test_mtl_model_loaded_and_unload_cycle() -> None:
+    from src.acp_mtl_predictor import _MTL_SINGLETON, is_mtl_model_loaded, unload_mtl_model
+
+    unload_mtl_model()
+    assert is_mtl_model_loaded() is False
+    _MTL_SINGLETON["dummy"] = object()
+    assert is_mtl_model_loaded() is True
+    unload_mtl_model()
+    assert is_mtl_model_loaded() is False

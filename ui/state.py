@@ -66,6 +66,43 @@ def clear_selection_trackers() -> None:
             st.session_state.pop(k, None)
 
 
+def update_selected_peptide_ids(
+    new_ids: Sequence[str],
+    source_tracker_key: Optional[str] = None,
+    allow_clear: bool = True,
+    trigger_rerun: bool = True,
+    st_mod: Any = None,
+) -> bool:
+    """
+    Sincroniza `selected_peptide_ids` de forma centralizada y atómica.
+    Actualiza `source_tracker_key` si se proveyó, evita `st.rerun()` cuando no hay
+    cambio real y retorna `True` si modificó la selección global.
+    """
+    mod = st_mod if st_mod is not None else st
+    normalized = list(dict.fromkeys(str(x) for x in new_ids if x is not None and str(x) != ""))
+
+    prev_ids: List[str] = []
+    if source_tracker_key is not None:
+        prev_ids = list(mod.session_state.get(source_tracker_key, []))
+        if normalized == prev_ids:
+            return False
+        mod.session_state[source_tracker_key] = normalized
+
+    current_sel = list(mod.session_state.get("selected_peptide_ids", []))
+    changed = False
+    if normalized:
+        if normalized != current_sel:
+            mod.session_state["selected_peptide_ids"] = normalized
+            changed = True
+    elif allow_clear and (prev_ids or source_tracker_key is None) and current_sel:
+        mod.session_state["selected_peptide_ids"] = []
+        changed = True
+
+    if changed and trigger_rerun:
+        mod.rerun()
+    return changed
+
+
 def invalidate_derived_caches(
     clear_3d: bool = False,
     keep_3d_ids: Optional[Sequence[str]] = None,

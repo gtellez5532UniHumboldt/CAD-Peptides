@@ -11,6 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from src.models import PeptideRecord
+from ui.state import update_selected_peptide_ids
 
 
 def inject_global_css() -> None:
@@ -203,9 +204,7 @@ def render_selectable_dataframe(
             if sel_rows:
                 id_list = df_full[id_col].astype(str).tolist()
                 chosen_ids = [id_list[i] for i in sel_rows if 0 <= i < len(id_list)]
-                if chosen_ids != st.session_state.get("selected_peptide_ids", []):
-                    st.session_state["selected_peptide_ids"] = chosen_ids
-                    st.rerun()
+                update_selected_peptide_ids(chosen_ids, allow_clear=False, st_mod=st)
 
 
 def sync_plotly_selection(
@@ -252,17 +251,12 @@ def sync_plotly_selection(
                     seen.add(pid)
                     chosen_ids.append(pid)
 
-    prev_key = f"_prev_plt_{widget_key}"
-    prev_ids = list(st.session_state.get(prev_key, []))
-    if chosen_ids != prev_ids:
-        st.session_state[prev_key] = chosen_ids
-        if chosen_ids:
-            if chosen_ids != list(st.session_state.get("selected_peptide_ids", [])):
-                st.session_state["selected_peptide_ids"] = chosen_ids
-                st.rerun()
-        elif prev_ids and st.session_state.get("selected_peptide_ids"):
-            st.session_state["selected_peptide_ids"] = []
-            st.rerun()
+    update_selected_peptide_ids(
+        chosen_ids,
+        source_tracker_key=f"_prev_plt_{widget_key}",
+        allow_clear=True,
+        st_mod=st,
+    )
 
 
 def sync_pool_plotly_customdata_selection(
@@ -289,12 +283,12 @@ def sync_pool_plotly_customdata_selection(
                     extracted_ids.append(item)
                     break
     chosen_ids = list(dict.fromkeys(extracted_ids))
-    prev_key = f"_prev_plt_{widget_key}"
-    if chosen_ids != st.session_state.get(prev_key, []):
-        st.session_state[prev_key] = chosen_ids
-        if chosen_ids and chosen_ids != st.session_state.get("selected_peptide_ids", []):
-            st.session_state["selected_peptide_ids"] = chosen_ids
-            st.rerun()
+    update_selected_peptide_ids(
+        chosen_ids,
+        source_tracker_key=f"_prev_plt_{widget_key}",
+        allow_clear=False,
+        st_mod=st,
+    )
 
 
 def render_campaign_header(

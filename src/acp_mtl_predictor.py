@@ -16,6 +16,7 @@ evaluando todas las cabezas en un solo pase de `encode()` por lote.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -23,6 +24,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from src.embeddings_plm import detect_safe_torch_device
+
+logger = logging.getLogger(__name__)
 
 try:
     import torch
@@ -76,6 +79,11 @@ def clear_mtl_acp_cache() -> None:
     _MTL_PRED_CACHE.clear()
 
 
+def is_mtl_model_loaded() -> bool:
+    """Indica si el modelo MTL ESM-2 650M está actualmente cargado en RAM/VRAM."""
+    return bool(_MTL_SINGLETON)
+
+
 def unload_mtl_model() -> None:
     """Libera el modelo cargado de memoria GPU/RAM."""
     _MTL_SINGLETON.clear()
@@ -83,7 +91,7 @@ def unload_mtl_model() -> None:
         try:
             torch.cuda.empty_cache()
         except Exception:
-            pass
+            logger.debug("torch.cuda.empty_cache() failed during MTL unload", exc_info=True)
 
 
 def download_mtl_acp_weights(model_dir: Optional[Path] = None, force: bool = False) -> Path:

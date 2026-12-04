@@ -12,6 +12,7 @@ from __future__ import annotations
 import csv
 import gzip
 import json
+import logging
 import os
 import re
 import shutil
@@ -23,6 +24,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from src.acp_mtl_predictor import is_mtl_acp_installed
+
+logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_PREDICTORS_ROOT = PROJECT_ROOT / ".predictors"
@@ -347,6 +350,7 @@ def run_macrel_batch(
                         out[raw_key] = payload
                         _PREDICTOR_CACHE[("macrel", clean)] = dict(payload)
     except Exception:
+        logger.debug("Macrel sidecar batch failed; falling back gracefully", exc_info=True)
         return out
     return out
 
@@ -410,6 +414,7 @@ def run_ampeppy_batch(
                             out[raw_key] = prob
                             _PREDICTOR_CACHE[("ampeppy", clean)] = prob
     except Exception:
+        logger.debug("amPEPpy sidecar batch failed; falling back gracefully", exc_info=True)
         return out
     return out
 
@@ -471,6 +476,7 @@ def run_toxinpred3_sidecar_batch(
                     for raw_key in clean_to_keys.get(clean, [clean]):
                         out[raw_key] = prob
     except Exception:
+        logger.debug("ToxinPred3 sidecar batch failed; falling back gracefully", exc_info=True)
         return out
     return out
 
@@ -534,6 +540,7 @@ def run_hemopi2_batch(
                     for raw_key in clean_to_keys.get(clean, [clean]):
                         out[raw_key] = dict(entry)
     except Exception:
+        logger.debug("HemoPI2 sidecar batch failed; falling back gracefully", exc_info=True)
         return out
     return out
 
@@ -619,5 +626,6 @@ def run_pyampa_batch(
                     for raw_key in clean_to_keys.get(clean, [clean]):
                         out[raw_key] = dict(entry)
     except Exception:
+        logger.debug("PyAMPA sidecar batch failed; falling back gracefully", exc_info=True)
         return out
     return out

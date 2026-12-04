@@ -24,6 +24,7 @@ Implementa la Fase 3 (Validación 3D bajo demanda para finalistas):
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,6 +35,8 @@ import plotly.graph_objects as go
 
 from src.descriptors_mod1 import EISENBERG_SCALE
 from src.models import PeptideRecord
+
+logger = logging.getLogger(__name__)
 
 try:
     import httpx
@@ -289,7 +292,7 @@ def fetch_esmfold_pdb(
             if "ATOM" in text:
                 return text, "Caché local ESMFold", cache_file
         except Exception:
-            pass
+            logger.debug("Corrupt or unreadable ESMFold cache file %s", cache_file, exc_info=True)
 
     if not allow_network or not HAS_HTTPX:
         msg = "Red deshabilitada o httpx no instalado."
@@ -338,6 +341,7 @@ class LocalESMFoldEngine:
 
             return detect_safe_torch_device(prefer_cuda=self.prefer_cuda)
         except Exception:
+            logger.debug("Falling back to torch CUDA check in LocalESMFoldEngine", exc_info=True)
             return "cuda" if (self.prefer_cuda and torch.cuda.is_available()) else "cpu"
 
     @property
@@ -407,7 +411,7 @@ class LocalESMFoldEngine:
                 if "ATOM" in text:
                     return text, f"Caché local ESMFold ({self.device.upper()})", cache_file
             except Exception:
-                pass
+                logger.debug("Corrupt or unreadable local ESMFold cache %s", cache_file, exc_info=True)
 
         if not self._ensure_loaded():
             return None, f"No se pudo cargar ESMFold local ({self._load_error})", None
@@ -433,7 +437,7 @@ class LocalESMFoldEngine:
                 try:
                     torch.cuda.empty_cache()
                 except Exception:
-                    pass
+                    logger.debug("torch.cuda.empty_cache() failed after ESMFold error", exc_info=True)
             return None, f"Error en inferencia ESMFold local ({type(exc).__name__}: {exc})", None
 
 
@@ -620,6 +624,7 @@ def analyze_pdb_structure(
             if svals[0] > 1.3 * (svals[1] + 1e-6):
                 axis_vec = vt[0] / float(np.linalg.norm(vt[0]))
         except Exception:
+            logger.debug("SVD principal-axis estimation failed; using radial centroid vectors", exc_info=True)
             axis_vec = None
 
     mu_vec = np.zeros(3, dtype=float)

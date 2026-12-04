@@ -17,6 +17,7 @@ Combina:
 from __future__ import annotations
 
 import json
+import logging
 import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -24,6 +25,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from src.constants import STANDARD_AAS
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_ESM2_MODEL_ID = "facebook/esm2_t6_8M_UR50D"
 ESM2_EMBED_DIM = 320
@@ -83,6 +86,7 @@ def detect_safe_torch_device(prefer_cuda: bool = True) -> str:
             if abs(float(probe) - 4.0) < 1e-3:
                 return "cuda"
         except Exception:
+            logger.debug("CUDA probe failed; falling back to CPU", exc_info=True)
             return "cpu"
     return "cpu"
 
@@ -109,6 +113,7 @@ def compute_rdkit_morgan_fingerprint(
         fp = gen.GetCountFingerprintAsNumPy(mol).astype(np.float32)
         return np.log1p(fp)
     except Exception:
+        logger.debug("Morgan fingerprint calculation failed for SMILES %r", smiles, exc_info=True)
         return vec
 
 
@@ -200,7 +205,7 @@ class EmbeddingDiskCache:
                         found[str(seq_val)] = arr
                         self._mem_embeds[(str(seq_val), model_id)] = arr
         except Exception:
-            pass
+            logger.debug("Failed reading cached ESM-2 embeddings from %s", self.cache_path, exc_info=True)
         return found
 
     def put_embeddings(self, mapping: Dict[str, np.ndarray], model_id: str) -> None:
@@ -224,7 +229,7 @@ class EmbeddingDiskCache:
             with duckdb.connect(str(self.cache_path)) as conn:
                 conn.executemany(sql, rows)
         except Exception:
-            pass
+            logger.debug("Failed writing ESM-2 embeddings batch to %s", self.cache_path, exc_info=True)
 
     def get_zero_shot(self, sequence: str, model_id: str) -> Optional[Dict[str, Any]]:
         key = (sequence, model_id)
@@ -243,7 +248,7 @@ class EmbeddingDiskCache:
                 self._mem_profiles[key] = prof
                 return prof
         except Exception:
-            pass
+            logger.debug("Failed reading zero-shot cache from %s", self.cache_path, exc_info=True)
         return None
 
     def put_zero_shot(self, sequence: str, model_id: str, profile: Dict[str, Any]) -> None:
@@ -260,7 +265,7 @@ class EmbeddingDiskCache:
             with duckdb.connect(str(self.cache_path)) as conn:
                 conn.execute(sql, [sequence, model_id, json.dumps(profile)])
         except Exception:
-            pass
+            logger.debug("Failed writing zero-shot cache to %s", self.cache_path, exc_info=True)
 
 
 class PLMEmbeddingEngine:
@@ -528,7 +533,7 @@ class PLMEmbeddingEngine:
                             [seq, self.model_id],
                         )
                 except Exception:
-                    pass
+                    logger.debug("Failed clearing stale zero-shot cache entry for %s", seq, exc_info=True)
             prof = self.compute_zero_shot_conservation(seq)
             positions = prof.get("positions") or []
             has_full_rows = (
