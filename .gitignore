@@ -28,6 +28,10 @@ data/cache/
 data/sessions/
 data/models/
 data/benchmarks/
+data/dbs_snapshots/
+data/dbs_raw/*.fasta
+data/dbs_raw/*.fa
+data/dbs_raw/*.json
 
 # Large model weights & binary artifacts (never commit to Git)
 *.safetensors

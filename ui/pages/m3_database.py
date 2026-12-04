@@ -71,33 +71,53 @@ with col_db_sync1:
     m_db4.metric("AMP", cat_counts.get("AMP", 0))
     m_db5.metric("Hemolytic/Toxic", cat_counts.get("Hemolytic/Toxic", 0))
 
-    c_sync_opt1, c_sync_opt2, c_sync_opt3, c_sync_opt4 = st.columns([0.95, 0.95, 1.0, 1.1])
+    if not df_vault_all.empty:
+        n_mic_db = int(df_vault_all["reported_mic_um"].notna().sum()) if "reported_mic_um" in df_vault_all.columns else 0
+        n_ic50_db = int(df_vault_all["reported_ic50_um"].notna().sum()) if "reported_ic50_um" in df_vault_all.columns else 0
+        n_hc50_db = int(df_vault_all["reported_hc50_um"].notna().sum()) if "reported_hc50_um" in df_vault_all.columns else 0
+        st.caption(
+            f"Evidencia cuantitativa experimental en bóveda: **MIC**=`{n_mic_db}` | "
+            f"**IC50**=`{n_ic50_db}` | **HC50**=`{n_hc50_db}` registros (µM)."
+        )
+
+    c_sync_opt1, c_sync_opt2, c_sync_opt3, c_sync_opt4 = st.columns([0.9, 0.9, 0.9, 1.1])
     with c_sync_opt1:
         chk_sync_dbaasp = st.checkbox("DBAASP v3", value=True, key="m3_chk_sync_dbaasp")
+        chk_sync_apd3 = st.checkbox("APD3 FASTA", value=False, key="m3_chk_sync_apd3")
     with c_sync_opt2:
         chk_sync_dramp = st.checkbox("DRAMP FASTA", value=False, key="m3_chk_sync_dramp")
+        chk_sync_cancerppd = st.checkbox("CancerPPD 2.0", value=False, key="m3_chk_sync_cancerppd")
     with c_sync_opt3:
         num_sync_limit = st.number_input(
-            "Lote remoto:", min_value=10, max_value=100, value=30, step=10, key="m3_num_sync_limit"
+            "Lote remoto:", min_value=10, max_value=200, value=30, step=10, key="m3_num_sync_limit"
         )
     with c_sync_opt4:
         num_sync_offset = st.number_input(
-            "Offset DBAASP:", min_value=0, max_value=5000, value=0, step=30, key="m3_num_sync_offset"
+            "Offset DBAASP:", min_value=0, max_value=10000, value=0, step=30, key="m3_num_sync_offset"
         )
+    dbaasp_tg_choice = st.selectbox(
+        "Filtro target DBAASP v3 (descarga fichas `/peptides/{id}` con HC50/MIC/IC50):",
+        options=["All", "Mammalian Cell", "Cancer"],
+        index=0,
+        key="m3_dbaasp_tg_sel",
+    )
 
     col_btn_sync, col_btn_recalc = st.columns(2)
     with col_btn_sync:
         if st.button(
-            "🔄 Sincronizar API REST DBAASP/DRAMP + data/dbs_raw/ (Async)",
+            "🔄 Sincronizar APIs (DBAASP v3 / APD3 / CancerPPD / DRAMP) + data/dbs_raw/",
             type="primary",
             width="stretch",
         ):
-            sync_client = AsyncDatabaseSyncClient(vault_db)
+            sync_client = AsyncDatabaseSyncClient(vault_db, timeout_sec=12.0)
             sync_res = sync_client.sync_all_blocking(
                 max_remote_records=int(num_sync_limit),
                 enable_dramp=bool(chk_sync_dramp),
                 dbaasp_offset=int(num_sync_offset),
                 enable_dbaasp=bool(chk_sync_dbaasp),
+                enable_apd3=bool(chk_sync_apd3),
+                enable_cancerppd=bool(chk_sync_cancerppd),
+                dbaasp_target_group=None if dbaasp_tg_choice == "All" else dbaasp_tg_choice,
             )
             st.session_state["last_sync_report"] = sync_res
             st.session_state["vault_version"] += 1
@@ -318,6 +338,11 @@ st.divider()
 st.markdown(
     "#### 3. Topología del Espacio Químico Global (`UMAP` + `KDE / Convex Hull AD`) y Mapas Autoorganizados (`MiniSom`)"
 )
+if len(df_vault_all) > 1500:
+    st.caption(
+        f"⚡ Bóveda grande (`{len(df_vault_all)}` secuencias): k-NN busca sobre el 100% de la bóveda; "
+        "UMAP / KDE / SOM proyectan un subconjunto estratificado de 1,500 péptidos priorizando datos MIC/IC50/HC50."
+    )
 col_top0, col_top1, col_top2, col_top3 = st.columns([1.2, 1.0, 1.1, 0.9])
 with col_top0:
     hotspot_engine_mode = st.radio(

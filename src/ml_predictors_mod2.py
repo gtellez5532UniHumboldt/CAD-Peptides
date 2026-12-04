@@ -386,31 +386,73 @@ class ConformalPLMPredictorSuite:
             fv = float(val)
             return fv if fv > 0 else None
 
-        rows: List[Dict[str, Any]] = []
+        real_hc50_count = (
+            int(db_df["reported_hc50_um"].notna().sum())
+            if (not db_df.empty and "reported_hc50_um" in db_df.columns)
+            else 0
+        )
+        strict_vault_masking = real_hc50_count >= 25
+        std_aas = set("ACDEFGHIKLMNPQRSTVWY")
+
+        rows_quant: List[Dict[str, Any]] = []
+        rows_fasta_only: List[Dict[str, Any]] = []
         seen_seqs: set[str] = set()
         for _, r in db_df.iterrows():
             seq = str(r.get("sequence", "")).strip().upper()
-            if len(seq) < 5 or seq in seen_seqs:
+            if len(seq) < 5 or len(seq) > 60 or not set(seq).issubset(std_aas) or seq in seen_seqs:
                 continue
             seen_seqs.add(seq)
             cat = str(r.get("activity_category", "AMP"))
+            src_db = str(r.get("source_db", ""))
             hc50_val = _opt_float(r.get("reported_hc50_um"))
             ic50_val = _opt_float(r.get("reported_ic50_um"))
             mic_val = _opt_float(r.get("reported_mic_um"))
 
-            is_acp = 1 if (cat in ("Dual AMP+ACP", "ACP") or (ic50_val is not None and ic50_val <= 18.0)) else 0
-            is_amp = 1 if (cat in ("Dual AMP+ACP", "AMP") or (mic_val is not None and mic_val <= 16.0)) else 0
-            is_tox = 1 if (cat == "Hemolytic/Toxic" or (hc50_val is not None and hc50_val < 65.0)) else 0
-            rows.append(
-                {
-                    "sequence": seq,
-                    "is_acp": is_acp,
-                    "is_amp": is_amp,
-                    "is_tox": is_tox,
-                    "hc50_um": hc50_val if hc50_val is not None else (25.0 if is_tox else 175.0),
-                }
-            )
+            if strict_vault_masking:
+                if cat in ("Dual AMP+ACP", "ACP") or (ic50_val is not None and ic50_val <= 18.0):
+                    is_acp: Optional[int] = 1
+                elif src_db in ("APD3", "DRAMP") and ic50_val is None and cat == "AMP":
+                    is_acp = None
+                else:
+                    is_acp = 0
 
+                if cat in ("Dual AMP+ACP", "AMP") or (mic_val is not None and mic_val <= 16.0):
+                    is_amp: Optional[int] = 1
+                elif src_db == "CancerPPD" and mic_val is None and cat == "ACP":
+                    is_amp = None
+                else:
+                    is_amp = 0
+
+                if cat == "Hemolytic/Toxic" or (hc50_val is not None and hc50_val < 65.0):
+                    is_tox: Optional[int] = 1
+                elif hc50_val is not None:
+                    is_tox = 0
+                else:
+                    is_tox = None
+
+                eff_hc50: Optional[float] = (
+                    hc50_val if hc50_val is not None else (25.0 if cat == "Hemolytic/Toxic" else None)
+                )
+            else:
+                is_acp = 1 if (cat in ("Dual AMP+ACP", "ACP") or (ic50_val is not None and ic50_val <= 18.0)) else 0
+                is_amp = 1 if (cat in ("Dual AMP+ACP", "AMP") or (mic_val is not None and mic_val <= 16.0)) else 0
+                is_tox = 1 if (cat == "Hemolytic/Toxic" or (hc50_val is not None and hc50_val < 65.0)) else 0
+                eff_hc50 = hc50_val if hc50_val is not None else (25.0 if is_tox else 175.0)
+
+            entry = {
+                "sequence": seq,
+                "is_acp": is_acp,
+                "is_amp": is_amp,
+                "is_tox": is_tox,
+                "hc50_um": eff_hc50,
+            }
+            if eff_hc50 is not None or ic50_val is not None or mic_val is not None or cat == "Hemolytic/Toxic":
+                rows_quant.append(entry)
+            else:
+                rows_fasta_only.append(entry)
+
+        # Limitar filas sin datos cuantitativos para mantener el reentrenamiento veloz (< 2 min)
+        rows: List[Dict[str, Any]] = list(rows_quant)
         if include_curated_negatives:
             for neg in CURATED_NEGATIVE_CONTROLS:
                 seq = neg["sequence"].strip().upper()
@@ -418,14 +460,23 @@ class ConformalPLMPredictorSuite:
                     seen_seqs.add(seq)
                     rows.append(dict(neg))
 
+        max_extra_fasta = max(0, 5200 - len(rows))
+        if len(rows_fasta_only) > max_extra_fasta:
+            rng_cap = np.random.default_rng(self.random_seed)
+            sel_idx = rng_cap.choice(len(rows_fasta_only), size=max_extra_fasta, replace=False)
+            rows.extend(rows_fasta_only[int(i)] for i in sorted(sel_idx))
+        else:
+            rows.extend(rows_fasta_only)
+
         n_benchmark_added = 0
         if extra_acp_df is not None and not extra_acp_df.empty:
+            bench_rows: List[Dict[str, Any]] = []
             for _, r in extra_acp_df.iterrows():
                 seq = str(r.get("sequence", "")).strip().upper()
-                if len(seq) < 5 or seq in seen_seqs:
+                if len(seq) < 5 or len(seq) > 60 or not set(seq).issubset(std_aas) or seq in seen_seqs:
                     continue
                 seen_seqs.add(seq)
-                rows.append(
+                bench_rows.append(
                     {
                         "sequence": seq,
                         "is_acp": _opt_int(r.get("is_acp")),
@@ -434,7 +485,15 @@ class ConformalPLMPredictorSuite:
                         "hc50_um": _opt_float(r.get("hc50_um")),
                     }
                 )
-                n_benchmark_added += 1
+            rem_bench = max(0, 5800 - len(rows))
+            if len(bench_rows) > rem_bench and rem_bench > 0:
+                rng_b = np.random.default_rng(self.random_seed + 1)
+                sel_b = rng_b.choice(len(bench_rows), size=rem_bench, replace=False)
+                bench_rows = [bench_rows[int(i)] for i in sorted(sel_b)]
+            elif rem_bench == 0:
+                bench_rows = bench_rows[:1200]
+            rows.extend(bench_rows)
+            n_benchmark_added = len(bench_rows)
 
         if len(rows) < 12:
             raise ValueError(f"Insuficientes secuencias ({len(rows)}) para entrenar y calibrar la suite PLM.")
