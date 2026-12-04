@@ -19,27 +19,9 @@ from typing import Any, Dict, List, Tuple
 import numpy as np
 import pandas as pd
 
+from _common import read_fasta
+
 warnings.filterwarnings("ignore")
-
-
-def _read_fasta(path: Path) -> List[Tuple[str, str]]:
-    items: List[Tuple[str, str]] = []
-    cur_id: str | None = None
-    buf: List[str] = []
-    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        if line.startswith(">"):
-            if cur_id is not None:
-                items.append((cur_id, "".join(buf)))
-            cur_id = line[1:].strip().split()[0]
-            buf = []
-        else:
-            buf.append(line)
-    if cur_id is not None:
-        items.append((cur_id, "".join(buf)))
-    return items
 
 
 def _split_sequence(seq: str) -> str:
@@ -54,7 +36,7 @@ def main() -> int:
     args = parser.parse_args()
 
     repo_dir = Path(args.repo)
-    records = _read_fasta(Path(args.input))
+    records = read_fasta(Path(args.input))
 
     valid_items: List[Tuple[str, str]] = []
     for _, raw_seq in records:

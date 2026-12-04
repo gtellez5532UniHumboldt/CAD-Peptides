@@ -23,7 +23,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-STANDARD_AAS: Tuple[str, ...] = tuple("ACDEFGHIKLMNPQRSTVWY")
+from src.constants import STANDARD_AAS
+
 DEFAULT_ESM2_MODEL_ID = "facebook/esm2_t6_8M_UR50D"
 ESM2_EMBED_DIM = 320
 DEFAULT_MORGAN_BITS = 128

@@ -26,6 +26,8 @@ from typing import Any, Dict, List, Tuple
 import numpy as np
 import pandas as pd
 
+from _common import read_fasta
+
 warnings.filterwarnings("ignore")
 
 
@@ -35,26 +37,6 @@ def _locate_hemopi2_model_dir() -> Path:
         if (cand / "hemopi2_ml_clf.sav").exists() and (cand / "HemoPI2_reg.sav").exists():
             return cand
     raise FileNotFoundError("Paquete hemopi2 o archivos .sav no encontrados en site-packages.")
-
-
-def _read_fasta(path: Path) -> List[Tuple[str, str]]:
-    items: List[Tuple[str, str]] = []
-    cur_id: str | None = None
-    buf: List[str] = []
-    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        if line.startswith(">"):
-            if cur_id is not None:
-                items.append((cur_id, "".join(buf)))
-            cur_id = line[1:].strip().split()[0]
-            buf = []
-        else:
-            buf.append(line)
-    if cur_id is not None:
-        items.append((cur_id, "".join(buf)))
-    return items
 
 
 def _run_official_feature_script(script_path: Path, seq_file: Path, work_dir: Path, out_csv: Path) -> None:
@@ -90,7 +72,7 @@ def main() -> int:
     args = parser.parse_args()
 
     model_dir = _locate_hemopi2_model_dir()
-    records = _read_fasta(Path(args.input))
+    records = read_fasta(Path(args.input))
 
     valid_items: List[Tuple[str, str]] = []
     for _, raw_seq in records:

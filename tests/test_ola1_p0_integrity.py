@@ -107,7 +107,7 @@ def test_h02_check_external_tool_requires_real_cli_binary(
 ) -> None:
     monkeypatch.setattr("src.external_predictors.PREDICTORS_ROOT", tmp_path / "missing_predictors")
     monkeypatch.setattr("src.functional_mod2.shutil.which", lambda _name: None)
-    monkeypatch.setattr("src.functional_mod2.importlib.util.find_spec", lambda _mod: object())
+    monkeypatch.setattr("importlib.util.find_spec", lambda _mod: object())
 
     status = get_connectors_status()
     assert status["anticp2"]["external_installed"] is False

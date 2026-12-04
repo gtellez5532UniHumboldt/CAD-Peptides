@@ -23,7 +23,6 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
-import json
 import math
 import re
 import shutil
@@ -42,13 +41,12 @@ from sklearn.manifold import TSNE
 from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import StandardScaler
 
+from src.constants import CLEAN_AA_SET
 from src.descriptors_mod1 import (
     PLOTTABLE_DESCRIPTOR_LABELS,
     compute_descriptors,
     compute_helical_vector,
 )
-
-CLEAN_AA_SET = set("ACDEFGHIKLMNPQRSTVWY")
 from src.models import (
     DatabasePeptideEntry,
     NeighborHit,
@@ -461,7 +459,7 @@ class PeptideVaultDB:
             row = cur.fetchone()
             return int(row[0]) if row else 0
 
-    def get_Existing_sequences(self) -> set[str]:
+    def get_existing_sequences(self) -> set[str]:
         """Devuelve el conjunto de claves `entry_key` ya presentes en la bóveda."""
         if self.use_duckdb:
             with self._get_duckdb_conn() as conn:
@@ -470,6 +468,9 @@ class PeptideVaultDB:
         with self._get_sqlite_conn() as conn:
             cur = conn.execute("SELECT entry_key FROM reference_peptides;")
             return {str(r[0]) for r in cur.fetchall()}
+
+    # Backward-compatible alias for legacy callers
+    get_Existing_sequences = get_existing_sequences
 
     def upsert_entries(self, entries: Sequence[DatabasePeptideEntry]) -> int:
         """Inserta o actualiza un lote de entradas con sus descriptores M1 precalculados."""
@@ -589,7 +590,7 @@ class PeptideVaultDB:
         Si `enrich_existing=True`, actualiza registros existentes cuando el nuevo aporte
         trae valores experimentales (MIC, IC50 o HC50).
         """
-        existing = set() if force_recalculate else self.get_Existing_sequences()
+        existing = set() if force_recalculate else self.get_existing_sequences()
         entries_to_upsert: List[DatabasePeptideEntry] = []
 
         for row in raw_records:

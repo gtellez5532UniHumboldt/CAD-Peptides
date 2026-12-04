@@ -28,12 +28,10 @@ from scipy.cluster.hierarchy import dendrogram, linkage
 from scipy.interpolate import griddata
 from scipy.spatial.distance import pdist
 
+from src.constants import STANDARD_AAS
 from src.developability import compute_developability, detect_conformational_warnings
 from src.models import (
     ChemicalModInfo,
-    DevelopabilityReport,
-    FilterConfig,
-    FunctionalPrediction,
     HelicalVectorResult,
     PeptideRecord,
     PhysicochemicalDescriptors,
@@ -68,13 +66,7 @@ except ImportError:
     HAS_PYAGADIR = False
 
 # ============================================================================
-# CONSTANTES Y ESCALAS BIOFÍSICAS VALIDADAS
-# ============================================================================
-
-STANDARD_AAS: Tuple[str, ...] = (
-    "A", "C", "D", "E", "F", "G", "H", "I", "K", "L",
-    "M", "N", "P", "Q", "R", "S", "T", "V", "W", "Y",
-)
+# CONSTANTES Y ESCALAS BIOFÍSICAS VALIDADAS (STANDARD_AAS importado desde src.constants)
 
 # Masas moleculares promedio por residuo (Da, ExPASy / Peptides) + H2O = 18.01528 Da
 AA_RESIDUE_MASS: Dict[str, float] = {

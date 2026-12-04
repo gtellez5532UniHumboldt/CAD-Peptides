@@ -25,7 +25,6 @@ from src.session_manager import (
     save_session_to_file,
     serialize_session_state,
 )
-from ui.components import style_numeric_dataframe
 from ui.state import (
     clear_selection_trackers,
     get_cached_system_control_check,

@@ -33,14 +33,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
-import pandas as pd
 import plotly.graph_objects as go
 from Bio.Align import PairwiseAligner, substitution_matrices
 from scipy.cluster.hierarchy import linkage, optimal_leaf_ordering, to_tree
 from scipy.spatial.distance import squareform
 
-STANDARD_AAS: Tuple[str, ...] = tuple("ACDEFGHIKLMNPQRSTVWY")
-AA_TO_IDX: Dict[str, int] = {aa: i for i, aa in enumerate(STANDARD_AAS)}
+from src.constants import AA_TO_IDX, STANDARD_AAS
 GAP_IDX: int = 20
 
 # Grupos oficiales de similitud Clustal (Gonnet PAM 250)

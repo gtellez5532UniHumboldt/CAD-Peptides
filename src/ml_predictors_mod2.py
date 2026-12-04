@@ -21,7 +21,7 @@ Implementa la Fase 2 del plan de rediseño:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -45,8 +45,6 @@ from src.acp_benchmarks import load_acp_benchmark_dataframes
 from src.database_mod3 import PeptideVaultDB, compute_pairwise_identity_pct
 from src.descriptors_mod1 import compute_descriptors, compute_helical_vector
 from src.embeddings_plm import (
-    DEFAULT_ESM2_MODEL_ID,
-    DEFAULT_MORGAN_BITS,
     PLMEmbeddingEngine,
     compute_rdkit_morgan_fingerprint,
     get_default_plm_engine,

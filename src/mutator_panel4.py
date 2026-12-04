@@ -39,18 +39,17 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
+from src.constants import AA_TO_IDX, STANDARD_AAS
 from src.database_mod3 import find_nearest_neighbors
 from src.descriptors_mod1 import (
     EISENBERG_SCALE,
     PLOTTABLE_DESCRIPTOR_LABELS,
-    compute_descriptors,
     compute_helical_vector,
     enrich_peptide_record,
 )
 from src.embeddings_plm import PLMEmbeddingEngine, get_default_plm_engine
 from src.functional_mod2 import (
     apply_conformal_plm_result_to_record,
-    evaluate_peptide_functional,
 )
 from src.ingest_panel0 import (
     format_modified_sequence,
@@ -84,8 +83,7 @@ except Exception:
     HAS_PYMOO = False
 
 
-ALL_CANONICAL_AAS: Tuple[str, ...] = tuple("ACDEFGHIKLMNPQRSTVWY")
-AA_TO_IDX: Dict[str, int] = {aa: i for i, aa in enumerate(ALL_CANONICAL_AAS)}
+ALL_CANONICAL_AAS: Tuple[str, ...] = STANDARD_AAS
 
 MOTOR_B_ALGORITHMS: Dict[str, str] = {
     "sms_emoa": "SMS-EMOA (Hipervolumen Exacto — Recomendado)",
@@ -290,6 +288,8 @@ def compute_positional_conservation_guide(
     # Identificar qué posiciones 1-based participan en algún motivo MERCI detectado
     merci_pos_map: Dict[int, List[str]] = {i: [] for i in range(1, len(seq) + 1)}
     for motif in merci_motifs:
+        if not motif:
+            continue
         start = 0
         while True:
             idx = seq.find(motif, start)
@@ -764,46 +764,6 @@ def run_physicochemical_intention_mutator(
 # =====================================================================
 
 
-def _fast_non_dominated_sort(objectives: np.ndarray) -> List[List[int]]:
-    """
-    Implementación exacta del algoritmo Fast Non-Dominated Sorting de NSGA-II (Deb et al., 2002)
-    para minimizar simultáneamente M objetivos (shape: N x M).
-    Retorna la lista de frentes de Pareto [F_0, F_1, ...], donde F_0 son los índices Rank 1.
-    """
-    n_pop = objectives.shape[0]
-    dominated_by: List[List[int]] = [[] for _ in range(n_pop)]
-    domination_count = np.zeros(n_pop, dtype=int)
-    fronts: List[List[int]] = [[]]
-
-    for p in range(n_pop):
-        for q in range(n_pop):
-            if p == q:
-                continue
-            p_le_q = np.all(objectives[p] <= objectives[q])
-            p_lt_q = np.any(objectives[p] < objectives[q])
-            if p_le_q and p_lt_q:
-                dominated_by[p].append(q)
-            elif np.all(objectives[q] <= objectives[p]) and np.any(objectives[q] < objectives[p]):
-                domination_count[p] += 1
-
-        if domination_count[p] == 0:
-            fronts[0].append(p)
-
-    i = 0
-    while i < len(fronts) and fronts[i]:
-        next_front: List[int] = []
-        for p in fronts[i]:
-            for q in dominated_by[p]:
-                domination_count[q] -= 1
-                if domination_count[q] == 0:
-                    next_front.append(q)
-        i += 1
-        if next_front:
-            fronts.append(next_front)
-
-    return [f for f in fronts if f]
-
-
 def _compute_crowding_distance(objectives: np.ndarray, front_indices: List[int]) -> Dict[int, float]:
     """Calcula la distancia de apilamiento (Crowding Distance) de NSGA-II para un frente dado."""
     n_f = len(front_indices)
@@ -830,102 +790,6 @@ def _compute_crowding_distance(objectives: np.ndarray, front_indices: List[int])
                 distances[sorted_f[k]] += (next_val - prev_val) / denom
 
     return distances
-
-
-def _repair_sequence_to_constraints(
-    candidate_seq: str,
-    base_seq: str,
-    editable_positions_0based: List[int],
-    max_mutations: int,
-    rng: random.Random,
-    preferred_aas_by_pos: Dict[int, List[str]],
-) -> str:
-    """
-    Operador de reparación genética:
-    1. Restaura todas las posiciones bloqueadas manualmente al aminoácido original de `base_seq`.
-    2. Si `d_Hamming > max_mutations`, revierte aleatoriamente mutaciones hasta cumplir `d_H <= max_mutations`.
-    3. Si `d_Hamming == 0`, introduce al menos 1 mutación dirigida en una posición editable.
-    """
-    seq_arr = list(candidate_seq)
-    editable_set = set(editable_positions_0based)
-
-    for i in range(len(base_seq)):
-        if i not in editable_set:
-            seq_arr[i] = base_seq[i]
-
-    diff_indices = [i for i in editable_positions_0based if seq_arr[i] != base_seq[i]]
-
-    if len(diff_indices) > max_mutations:
-        to_revert = rng.sample(diff_indices, len(diff_indices) - max_mutations)
-        for idx in to_revert:
-            seq_arr[idx] = base_seq[idx]
-    elif len(diff_indices) == 0 and editable_positions_0based:
-        chosen_pos = rng.choice(editable_positions_0based)
-        aa_pool = preferred_aas_by_pos.get(chosen_pos, list(ALL_CANONICAL_AAS))
-        valid_aas = [a for a in aa_pool if a != base_seq[chosen_pos]]
-        if not valid_aas:
-            valid_aas = [a for a in ALL_CANONICAL_AAS if a != base_seq[chosen_pos]]
-        seq_arr[chosen_pos] = rng.choice(valid_aas)
-
-    return "".join(seq_arr)
-
-
-def _build_smart_aa_pools_for_infill(
-    seed_record: PeptideRecord,
-    x_col: str,
-    y_col: str,
-    target_x: float,
-    target_y: float,
-) -> Dict[int, List[str]]:
-    """
-    Construye un alfabeto sesgado inteligente por posición (0-based) según la dirección
-    en la que el usuario desea desplazar `(X, Y)` respecto a la secuencia semilla, acelerando
-    la convergencia de NSGA-II hacia `(X*, Y*)` sin romper la hélice alfa.
-    """
-    flat_seed = seed_record.to_flat_dict()
-    curr_x = float(flat_seed.get(x_col, 0.0))
-    curr_y = float(flat_seed.get(y_col, 0.0))
-    dx = target_x - curr_x
-    dy = target_y - curr_y
-
-    need_more_charge = (
-        (x_col in ("net_charge_ph7_4", "net_charge_ph7_0", "charge_density", "basic_fraction") and dx > 0)
-        or (y_col in ("net_charge_ph7_4", "net_charge_ph7_0", "charge_density", "basic_fraction") and dy > 0)
-    )
-    need_less_charge = (
-        (x_col in ("net_charge_ph7_4", "net_charge_ph7_0", "charge_density", "basic_fraction") and dx < -0.5)
-        or (y_col in ("net_charge_ph7_4", "net_charge_ph7_0", "charge_density", "basic_fraction") and dy < -0.5)
-    )
-    need_more_hydro = (
-        (x_col in ("hydrophobic_ratio", "gravy", "aliphatic_index", "hydrophobicity_eisenberg") and dx > 0)
-        or (y_col in ("hydrophobic_ratio", "gravy", "aliphatic_index", "hydrophobicity_eisenberg") and dy > 0)
-    )
-    need_less_hydro = (
-        (x_col in ("hydrophobic_ratio", "gravy", "aliphatic_index", "hydrophobicity_eisenberg") and dx < 0)
-        or (y_col in ("hydrophobic_ratio", "gravy", "aliphatic_index", "hydrophobicity_eisenberg") and dy < 0)
-    )
-
-    pools: Dict[int, List[str]] = {}
-    for pt in seed_record.helical.wheel_points:
-        pos0 = pt.index - 1
-        if pt.delta_phi_polar_deg <= 80.0:
-            # Cara polar
-            if need_more_charge:
-                pools[pos0] = ["K", "R", "H", "K", "R", "S", "Q"]
-            elif need_less_charge:
-                pools[pos0] = ["S", "T", "N", "Q", "G", "A", "E"]
-            else:
-                pools[pos0] = ["K", "R", "H", "S", "T", "N", "Q", "G", "A"]
-        else:
-            # Cara apolar / lateral
-            if need_more_hydro:
-                pools[pos0] = ["L", "I", "V", "A", "F", "W", "M"]
-            elif need_less_hydro:
-                pools[pos0] = ["A", "G", "S", "T", "K", "V", "H"]
-            else:
-                pools[pos0] = ["L", "I", "V", "A", "F", "K", "G", "S", "W"]
-
-    return pools
 
 
 def _constrained_non_dominated_sort(objectives: np.ndarray, cv: np.ndarray) -> List[List[int]]:
@@ -2222,7 +2086,10 @@ def run_infill_mutator_nsga2(
                 return pop_vecs[i1] if crowd_map.get(i1, 0.0) >= crowd_map.get(i2, 0.0) else pop_vecs[i2]
 
             offspring_vecs: List[np.ndarray] = []
-            while len(offspring_vecs) < pop_size:
+            offspring_attempts = 0
+            max_offspring_attempts = max(pop_size * 12, 24)
+            while len(offspring_vecs) < pop_size and offspring_attempts < max_offspring_attempts:
+                offspring_attempts += 1
                 p1, p2 = _tournament_select(), _tournament_select()
                 if helical_crossover and rng_nat.random() < 0.55:
                     child = np.where(polar_var_mask, p1, p2)
@@ -2237,6 +2104,9 @@ def run_infill_mutator_nsga2(
                 child = _repair_vec(child, rng_nat)
                 if _decode_vec(child)[2] != base_raw_key:
                     offspring_vecs.append(child)
+
+            if not offspring_vecs and not pop_vecs:
+                break
 
             combined_vecs = pop_vecs + offspring_vecs
             uniq_vecs: List[np.ndarray] = []

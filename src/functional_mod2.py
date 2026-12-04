@@ -29,7 +29,6 @@ Implementa:
 from __future__ import annotations
 
 import csv
-import importlib.util
 import math
 import shutil
 import subprocess
@@ -327,24 +326,6 @@ _IMPLEMENTED_EXTERNAL_ADAPTERS = {
     "ampeppy",
     "pyampa",
 }
-
-
-def _check_external_tool(
-    module_name: str,
-    cli_name: Optional[str] = None,
-    has_adapter: bool = False,
-) -> Tuple[bool, str]:
-    """Verifica disponibilidad real de un adaptador CLI/sidecar implementado (sin falsos positivos)."""
-    if not has_adapter:
-        return False, "Heurística QSAR Local (Sin adaptador local — Solo Web)"
-    status_map = get_external_predictors_status(which_fn=shutil.which)
-    if module_name in status_map:
-        info = status_map[module_name]
-        return bool(info["external_installed"]), str(info["active_backend"])
-    exe = shutil.which(cli_name or module_name)
-    if exe:
-        return True, f"CLI Batch ({Path(exe).name})"
-    return False, "Heurística QSAR Local (CLI no instalado)"
 
 
 def get_connectors_status() -> Dict[str, Dict[str, Any]]:
