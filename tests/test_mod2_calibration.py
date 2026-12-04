@@ -27,7 +27,7 @@ def test_connectors_status_is_honest_about_unintegrated_models(tmp_path: Path, m
     monkeypatch.setattr("src.external_predictors.PREDICTORS_ROOT", tmp_path / "missing_predictors")
     monkeypatch.setattr("src.functional_mod2.shutil.which", lambda _n: None)
     status = get_connectors_status()
-    for key in ("anticp2", "toxinpred3", "hemopi2", "macrel", "ampeppy", "pyampa"):
+    for key in ("anticp2", "mtl_acp", "toxinpred3", "hemopi2", "macrel", "ampeppy", "pyampa"):
         assert status[key]["has_external_adapter"] is True
         assert status[key]["external_installed"] is False
         assert status[key]["is_heuristic_only"] is True

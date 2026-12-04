@@ -27,6 +27,7 @@ data/wetlab_assays.*
 data/cache/
 data/sessions/
 data/models/
+data/benchmarks/
 
 # Large model weights & binary artifacts (never commit to Git)
 *.safetensors

@@ -40,6 +40,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from src.acp_mtl_predictor import run_mtl_acp_batch
 from src.developability import PROTEASE_BLOCKING_NNAAS
 from src.external_predictors import (
     get_external_predictors_status,
@@ -319,6 +320,7 @@ def scan_merci_motifs(sequence: str) -> Tuple[List[str], List[str]]:
 # Herramientas que cuentan con adaptador externo/sidecar implementado (invocación por lotes)
 _IMPLEMENTED_EXTERNAL_ADAPTERS = {
     "anticp2",
+    "mtl_acp",
     "toxinpred3",
     "hemopi2",
     "macrel",
@@ -1342,7 +1344,7 @@ def evaluate_pool_with_external_predictors(
     cfg = filter_cfg or FilterConfig()
     mode = getattr(cfg, "targeting_mode", "MIXED_DUAL")
     status_map = get_connectors_status()
-    supported_order = ("macrel", "ampeppy", "pyampa", "toxinpred3", "hemopi2", "anticp2")
+    supported_order = ("mtl_acp", "macrel", "ampeppy", "pyampa", "toxinpred3", "hemopi2", "anticp2")
 
     if selected_connectors is None:
         active = [k for k in supported_order if status_map.get(k, {}).get("external_installed")]
@@ -1356,6 +1358,7 @@ def evaluate_pool_with_external_predictors(
     if not seqs or not active:
         return {"executed_connectors": [], "updated_records": 0, "per_connector_hits": {}}
 
+    mtl_res = run_mtl_acp_batch(seqs, use_cache=use_cache) if "mtl_acp" in active else {}
     macrel_res = run_macrel_batch(seqs, use_cache=use_cache) if "macrel" in active else {}
     ampeppy_res = run_ampeppy_batch(seqs, use_cache=use_cache) if "ampeppy" in active else {}
     pyampa_res = run_pyampa_batch(seqs, use_cache=use_cache) if "pyampa" in active else {}
@@ -1368,6 +1371,7 @@ def evaluate_pool_with_external_predictors(
     per_hits: Dict[str, int] = {
         k: len(m)
         for k, m in (
+            ("mtl_acp", mtl_res),
             ("macrel", macrel_res),
             ("ampeppy", ampeppy_res),
             ("pyampa", pyampa_res),
@@ -1437,16 +1441,28 @@ def evaluate_pool_with_external_predictors(
             changed = True
 
         acp_real = False
+        real_acp_vals: List[float] = []
         if key in anticp2_res:
             f.anticp2_prob = float(anticp2_res[key])
-            f.acp_ensemble_prob = round(
-                float(np.mean([f.anticp2_prob, f.mlacp2_prob, f.xdeep_acpep_prob, f.acp_bc_prob, f.ennaact_prob])),
-                3,
-            )
-            f.acp_score = round(float(np.clip(f.acp_ensemble_prob * 3.01, 0.15, 3.0)), 3)
-            f.connector_backends["acp_suite"] = "CLI AntiCP2 + Heurística QSAR Local (4 canales)"
+            real_acp_vals.append(f.anticp2_prob)
             acp_real = True
             changed = True
+        if key in mtl_res:
+            mtl_entry = mtl_res[key]
+            f.connector_backends["mtl_acp"] = (
+                f"MTL-Peptide ESM2-650M (Main={mtl_entry['acp_main_prob']:.2f}, Alt={mtl_entry['acp_alt_prob']:.2f})"
+            )
+            real_acp_vals.append(float(mtl_entry["acp_prob"]))
+            acp_real = True
+            changed = True
+        if real_acp_vals:
+            f.acp_ensemble_prob = round(float(np.mean(real_acp_vals)), 3)
+            f.acp_score = round(float(np.clip(f.acp_ensemble_prob * 3.0, 0.15, 3.0)), 3)
+            f.connector_backends["acp_suite"] = (
+                "Modelo Local Publicado (MTL-Peptide ESM2-650M)"
+                if (key in mtl_res and key not in anticp2_res)
+                else "CLI AntiCP2 + Modelos Locales"
+            )
 
         if not changed:
             continue

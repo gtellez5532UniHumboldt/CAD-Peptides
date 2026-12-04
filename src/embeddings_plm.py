@@ -184,18 +184,20 @@ class EmbeddingDiskCache:
                 missing.append(s)
         if not missing or not self.use_duckdb:
             return found
-        placeholders = ", ".join(["?"] * len(missing))
-        query = (
-            f"SELECT sequence, embedding_json FROM esm2_embeddings "
-            f"WHERE model_id = ? AND sequence IN ({placeholders});"
-        )
         try:
             with duckdb.connect(str(self.cache_path)) as conn:
-                rows = conn.execute(query, [model_id, *missing]).fetchall()
-            for seq_val, emb_json in rows:
-                arr = np.array(json.loads(emb_json), dtype=np.float32)
-                found[str(seq_val)] = arr
-                self._mem_embeds[(str(seq_val), model_id)] = arr
+                for start in range(0, len(missing), 500):
+                    chunk = missing[start : start + 500]
+                    placeholders = ", ".join(["?"] * len(chunk))
+                    query = (
+                        f"SELECT sequence, embedding_json FROM esm2_embeddings "
+                        f"WHERE model_id = ? AND sequence IN ({placeholders});"
+                    )
+                    rows = conn.execute(query, [model_id, *chunk]).fetchall()
+                    for seq_val, emb_json in rows:
+                        arr = np.array(json.loads(emb_json), dtype=np.float32)
+                        found[str(seq_val)] = arr
+                        self._mem_embeds[(str(seq_val), model_id)] = arr
         except Exception:
             pass
         return found

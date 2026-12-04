@@ -22,8 +22,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from src.acp_mtl_predictor import is_mtl_acp_installed
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-PREDICTORS_ROOT = PROJECT_ROOT / ".predictors"
+_DEFAULT_PREDICTORS_ROOT = PROJECT_ROOT / ".predictors"
+PREDICTORS_ROOT = _DEFAULT_PREDICTORS_ROOT
 RUNNERS_DIR = Path(__file__).resolve().parent / "predictor_runners"
 
 _STD_AA_RE = re.compile(r"[^ACDEFGHIKLMNPQRSTVWY]")
@@ -33,6 +36,7 @@ _PREDICTOR_CACHE: Dict[Tuple[str, str], Any] = {}
 
 CONNECTOR_ORDER: Tuple[str, ...] = (
     "anticp2",
+    "mtl_acp",
     "mlacp2",
     "xdeep_acpep",
     "acp_bc",
@@ -53,6 +57,13 @@ CONNECTOR_METADATA: Dict[str, Dict[str, Any]] = {
         "runtime_env": "CLI sistema (requiere Python <=3.7 / sklearn 0.21.3)",
         "has_external_adapter": True,
         "description": "AntiCP 2.0 (ACP: Extra-Trees sobre AAC/DPC + motivos MERCI)",
+    },
+    "mtl_acp": {
+        "name": "MTL-Peptide ESM2-650M",
+        "upstream_repo": "tuankg1028/MTL-Peptide-Classifier (MIT, HuggingFace)",
+        "runtime_env": "GPU/CPU nativa (.venv PyTorch + ESM-2 650M)",
+        "has_external_adapter": True,
+        "description": "MTL-Peptide (ACP moderno: ESM-2 650M congelado + Transformer 4L + CNN)",
     },
     "mlacp2": {
         "name": "MLACP 2.0",
@@ -221,6 +232,12 @@ def _detect_connector_installed(
         if resolver("anticp2"):
             return True, "CLI Externo (anticp2)"
         return False, "Heurística QSAR Local (CLI no instalado)"
+
+    if key == "mtl_acp":
+        override_dir = (base / "mtl_peptide_classifier") if (root is not None or base != _DEFAULT_PREDICTORS_ROOT) else None
+        if is_mtl_acp_installed(override_dir):
+            return True, "Modelo Oficial Local (MTL-Peptide ESM2-650M)"
+        return False, "Heurística QSAR Local (Pesos MTL-ESM2 no descargados)"
 
     return False, "Heurística QSAR Local (Sin adaptador local — Solo Web)"
 

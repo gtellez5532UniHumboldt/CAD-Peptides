@@ -263,7 +263,7 @@ def test_mod2_redundant_connectors_and_viability_filtering(control_records):
     """
     status = get_connectors_status()
     expected_tools = {
-        "anticp2", "mlacp2", "xdeep_acpep", "acp_bc", "ennaact",
+        "anticp2", "mtl_acp", "mlacp2", "xdeep_acpep", "acp_bc", "ennaact",
         "pyampa", "macrel", "ampeppy", "campr4", "dbaasp_pga",
         "toxinpred3", "hemopi2",
     }

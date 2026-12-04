@@ -77,7 +77,7 @@ else:
     conn_status = get_connectors_status()
     installed_ext_keys = [k for k, v in conn_status.items() if v["external_installed"]]
     with st.expander(
-        f"🔌 Batería de 12 Conectores Predictivos ({len(installed_ext_keys)}/12 Modelos Oficiales Locales Instalados)",
+        f"🔌 Batería de {len(conn_status)} Conectores Predictivos ({len(installed_ext_keys)}/{len(conn_status)} Modelos Oficiales Locales Instalados)",
         expanded=False,
     ):
         conn_rows = [
@@ -161,20 +161,28 @@ else:
             if loaded_suite is not None and loaded_suite.metadata:
                 meta = loaded_suite.metadata
                 cm = meta.get("cal_metrics", {})
+                hm = meta.get("holdout_metrics", {})
                 n_tr = int(meta.get("n_train", 0) or 0)
+                n_tr_acp = int(meta.get("n_train_acp", n_tr) or 0)
                 n_cal = int(meta.get("n_cal", 0) or 0)
                 acp_auc = cm.get("cal_acp_auroc", "-")
                 amp_auc = cm.get("cal_amp_auroc", "-")
                 st.caption(
-                    f"Modelo calibrado: `n={meta.get('n_total')}` (`train={n_tr}`, `cal={n_cal}`, "
+                    f"Modelo calibrado: `n={meta.get('n_total')}` (`train={n_tr}`, `ACP={n_tr_acp}`, `AMP={meta.get('n_train_amp', n_tr)}`, `HC50={meta.get('n_train_hc50', n_tr)}`, `cal={n_cal}`, "
                     f"`{meta.get('n_clusters')}` clústeres ≤40% id) | "
-                    f"Cobertura objetivo: **{int(meta.get('coverage_target', 0.9)*100)}%** | "
-                    f"AUROC ACP/AMP: `{acp_auc}` / `{amp_auc}` | "
+                    f"Cobertura: **{int(meta.get('coverage_target', 0.9)*100)}%** | "
+                    f"AUROC cal ACP/AMP: `{acp_auc}` / `{amp_auc}` | "
                     f"HC50 MAE cal: `{cm.get('cal_hc50_mae_um', '-')} µM` (cov `{cm.get('cal_hc50_coverage', '-')}`)"
                 )
-                if 0 < n_tr < 160:
+                if hm:
+                    st.caption(
+                        f"🎯 **Holdout Externo Independiente (`{hm.get('holdout_source', 'Holdout')}`, n={hm.get('holdout_acp_n')}):** "
+                        f"AUROC=`{hm.get('holdout_acp_auroc', '-')}` | F1=`{hm.get('holdout_acp_f1', '-')}` | "
+                        f"MCC=`{hm.get('holdout_acp_mcc', '-')}` | Cov Conformal=`{hm.get('holdout_acp_coverage', '-')}`"
+                    )
+                if 0 < n_tr_acp < 160:
                     st.warning(
-                        f"⚠️ **Tamaño muestral reducido (`n_train={n_tr} < 160`):** la suite usa regresión lineal/logística "
+                        f"⚠️ **Tamaño muestral reducido (`n_train={n_tr_acp} < 160`):** la suite usa regresión lineal/logística "
                         "regularizada con intervalos conformales amplios; amplía la bóveda en Módulo 3 o ingesta datos *Wet-Lab*."
                     )
         with col_plm2:

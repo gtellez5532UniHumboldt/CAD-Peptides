@@ -1043,6 +1043,14 @@ def compute_levenshtein_distance(seq1: str, seq2: str) -> int:
     return prev[m]
 
 
+_GLOBAL_IDENTITY_ALIGNER = PairwiseAligner()
+_GLOBAL_IDENTITY_ALIGNER.mode = "global"
+_GLOBAL_IDENTITY_ALIGNER.match_score = 1.0
+_GLOBAL_IDENTITY_ALIGNER.mismatch_score = 0.0
+_GLOBAL_IDENTITY_ALIGNER.open_gap_score = -0.5
+_GLOBAL_IDENTITY_ALIGNER.extend_gap_score = -0.2
+
+
 def compute_pairwise_identity_pct(seq1: str, seq2: str) -> float:
     """
     Calcula el porcentaje exacto de identidad de residuos alineados mediante alineamiento
@@ -1052,13 +1060,7 @@ def compute_pairwise_identity_pct(seq1: str, seq2: str) -> float:
         return 0.0
     if seq1 == seq2:
         return 100.0
-    aligner = PairwiseAligner()
-    aligner.mode = "global"
-    aligner.match_score = 1.0
-    aligner.mismatch_score = 0.0
-    aligner.open_gap_score = -0.5
-    aligner.extend_gap_score = -0.2
-    alignment = aligner.align(seq1, seq2)[0]
+    alignment = _GLOBAL_IDENTITY_ALIGNER.align(seq1, seq2)[0]
     aligned_len = max(alignment.shape[1], max(len(seq1), len(seq2)))
     matches = 0
     for (s1, e1), (s2, e2) in zip(*alignment.aligned):
