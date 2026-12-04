@@ -747,6 +747,77 @@ def ingest_wetlab_results_to_vault(
     }
 
 
+def apply_wetlab_evidence_to_pool(
+    pool_records: Sequence[PeptideRecord],
+    assay_records: Sequence[WetLabAssayRecord],
+) -> int:
+    """
+    Reconcilia los ensayos *wet-lab* recién ingestados contra los candidatos equivalentes
+    ya presentes en el `peptide_pool` activo, actualizando su referencia experimental y
+    el techo conservador de seguridad (`min(HC50, CC50_PBMCs)`).
+    """
+    if not pool_records or not assay_records:
+        return 0
+
+    grouped: Dict[Tuple[str, str], List[WetLabAssayRecord]] = {}
+    by_seq_only: Dict[str, List[WetLabAssayRecord]] = {}
+    for ar in assay_records:
+        c_seq = (ar.canonical_sequence or "").strip().upper()
+        if not c_seq:
+            continue
+        m_sig = (ar.modification_signature or "CANONICAL").strip()
+        grouped.setdefault((c_seq, m_sig), []).append(ar)
+        if m_sig == "CANONICAL":
+            by_seq_only.setdefault(c_seq, []).append(ar)
+
+    updated = 0
+    for rec in pool_records:
+        c_seq = (rec.canonical_sequence or "").strip().upper()
+        m_sig = (rec.chem_info.modification_signature or "CANONICAL").strip()
+        matched = grouped.get((c_seq, m_sig))
+        if not matched and m_sig == "CANONICAL":
+            matched = by_seq_only.get(c_seq)
+        if not matched:
+            continue
+
+        mic_vals = [float(a.reported_mic_um) for a in matched if a.reported_mic_um and a.reported_mic_um > 0]
+        ic50_vals = [float(a.reported_ic50_um) for a in matched if a.reported_ic50_um and a.reported_ic50_um > 0]
+        cc50_vals = [float(a.reported_cc50_healthy_um) for a in matched if a.reported_cc50_healthy_um and a.reported_cc50_healthy_um > 0]
+        hc50_vals = [float(a.reported_hc50_um) for a in matched if a.reported_hc50_um and a.reported_hc50_um > 0]
+
+        gm_mic_raw = _geometric_mean(mic_vals)
+        gm_ic50_raw = _geometric_mean(ic50_vals)
+        gm_mic = round(float(gm_mic_raw), 3) if gm_mic_raw is not None else None
+        gm_ic50 = round(float(gm_ic50_raw), 3) if gm_ic50_raw is not None else None
+        min_cc50 = round(min(cc50_vals), 2) if cc50_vals else None
+        min_hc50 = round(min(hc50_vals), 2) if hc50_vals else None
+        safety_candidates = [v for v in (min_hc50, min_cc50) if v is not None]
+        safety_ceil = round(min(safety_candidates), 2) if safety_candidates else None
+
+        rec.functional.experimental_reference = {
+            "source": "WetLab",
+            "batch_id": matched[-1].batch_id,
+            "n_assays": len(matched),
+            "gm_mic_um": gm_mic,
+            "gm_ic50_um": gm_ic50,
+            "hc50_um": min_hc50,
+            "cc50_healthy_um": min_cc50,
+            "safety_ceiling_um": safety_ceil,
+        }
+        rec.functional.is_experimental_ref = True
+        if safety_ceil is not None:
+            rec.functional.hc50_um = round(float(safety_ceil), 1)
+        eff_ic50 = gm_ic50 if gm_ic50 is not None else gm_mic
+        if eff_ic50 is not None and eff_ic50 > 0:
+            rec.functional.estimated_ic50_um = round(float(eff_ic50), 2)
+        if rec.functional.estimated_ic50_um > 0:
+            rec.functional.selectivity_index = round(
+                float(rec.functional.hc50_um / rec.functional.estimated_ic50_um), 2
+            )
+        updated += 1
+    return updated
+
+
 def generate_wetlab_assay_template_csv(
     records: Sequence[PeptideRecord],
     batch_id: str = "DBTL-R1",

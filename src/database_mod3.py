@@ -859,10 +859,10 @@ class AsyncDatabaseSyncClient:
         self.timeout_sec = timeout_sec
 
     async def _fetch_dbaasp_async(
-        self, client: "httpx.AsyncClient", limit: int = 25
+        self, client: "httpx.AsyncClient", limit: int = 25, offset: int = 0
     ) -> Tuple[List[Dict[str, Any]], str]:
         """Consulta asíncronamente la API REST v3 de DBAASP parseando actividad real."""
-        params = {"limit": limit, "offset": 0}
+        params = {"limit": limit, "offset": max(0, int(offset))}
         headers = {"Accept": "application/json", "User-Agent": "CAD-Peptides/2.0"}
         try:
             resp = await client.get(self.DBAASP_API_URL, params=params, headers=headers)
@@ -924,6 +924,8 @@ class AsyncDatabaseSyncClient:
         self,
         max_remote_records: int = 30,
         enable_dramp: bool = False,
+        dbaasp_offset: int = 0,
+        enable_dbaasp: bool = True,
     ) -> Dict[str, Any]:
         """
         Ejecuta la sincronización asíncrona con DBAASP (y opcional DRAMP) + escaneo local en
@@ -937,19 +939,29 @@ class AsyncDatabaseSyncClient:
         )
 
         remote_records: List[Dict[str, Any]] = []
-        if HAS_HTTPX:
+        if HAS_HTTPX and (enable_dbaasp or enable_dramp):
             try:
                 async with httpx.AsyncClient(timeout=self.timeout_sec, follow_redirects=True) as client:
-                    dbaasp_recs, msg = await self._fetch_dbaasp_async(client, limit=max_remote_records)
-                    messages.append(msg)
-                    remote_records.extend(dbaasp_recs)
+                    if enable_dbaasp:
+                        if dbaasp_offset > 0:
+                            dbaasp_recs, msg = await self._fetch_dbaasp_async(
+                                client, limit=max_remote_records, offset=dbaasp_offset
+                            )
+                        else:
+                            dbaasp_recs, msg = await self._fetch_dbaasp_async(
+                                client, limit=max_remote_records
+                            )
+                        messages.append(msg)
+                        remote_records.extend(dbaasp_recs)
                     if enable_dramp:
-                        dramp_recs, d_msg = await self._fetch_dramp_async(client, limit=max(5, max_remote_records // 2))
+                        dramp_recs, d_msg = await self._fetch_dramp_async(
+                            client, limit=max(5, max_remote_records // 2)
+                        )
                         messages.append(d_msg)
                         remote_records.extend(dramp_recs)
             except Exception as exc:
                 messages.append(f"Aviso cliente asíncrono httpx: {exc}")
-        else:
+        elif not HAS_HTTPX:
             messages.append("httpx no disponible; usando sincronización de respaldo local.")
 
         remote_live_count = len(remote_records)
@@ -971,11 +983,21 @@ class AsyncDatabaseSyncClient:
             "new_local_entries": local_scan["new_entries_added"],
             "new_remote_entries": added_remote,
             "total_in_vault": total_now,
+            "dbaasp_offset": max(0, int(dbaasp_offset)),
+            "enable_dramp": bool(enable_dramp),
+            "enable_dbaasp": bool(enable_dbaasp),
             "messages": messages,
         }
 
-    def sync_all_blocking(self, max_remote_records: int = 30) -> Dict[str, Any]:
+    def sync_all_blocking(
+        self,
+        max_remote_records: int = 30,
+        enable_dramp: bool = False,
+        dbaasp_offset: int = 0,
+        enable_dbaasp: bool = True,
+    ) -> Dict[str, Any]:
         """Envoltorio síncrono seguro para ejecutar `sync_all_async` desde Streamlit o CLI."""
+        coro_args = (max_remote_records, enable_dramp, dbaasp_offset, enable_dbaasp)
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -986,9 +1008,9 @@ class AsyncDatabaseSyncClient:
             import concurrent.futures
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(asyncio.run, self.sync_all_async(max_remote_records))
+                future = pool.submit(asyncio.run, self.sync_all_async(*coro_args))
                 return future.result(timeout=self.timeout_sec + 5.0)
-        return asyncio.run(self.sync_all_async(max_remote_records))
+        return asyncio.run(self.sync_all_async(*coro_args))
 
 
 # =====================================================================

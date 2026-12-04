@@ -1457,11 +1457,12 @@ def plot_viability_quadrants(
     filter_cfg: Optional[FilterConfig] = None,
     selected_ids: Optional[Sequence[str]] = None,
 ) -> "go.Figure":
-    """Gráfico interactivo de los cuadrantes de viabilidad terapéutica (HC50 vs. Score ACP)."""
+    """Gráfico interactivo de los cuadrantes de viabilidad terapéutica (HC50 vs. Potencia activa)."""
     if not HAS_PLOTLY:
         raise RuntimeError("Plotly es requerido para renderizar los cuadrantes de viabilidad.")
 
     cfg = filter_cfg or FilterConfig()
+    mode = getattr(cfg, "targeting_mode", "MIXED_DUAL")
     fig = go.Figure()
     if not records:
         fig.update_layout(title="Sin péptidos para evaluar viabilidad")
@@ -1471,12 +1472,33 @@ def plot_viability_quadrants(
     sel_set = set(selected_ids or [])
     is_sel = df["id"].isin(sel_set).to_numpy()
 
-    x_max = max(3.05, float(df["acp_score"].max()) + 0.15)
+    if mode == "AMP_FOCUSED":
+        use_ens = (df["amp_ensemble_prob"].astype(float) > 0).any()
+        x_col = "amp_ensemble_prob" if use_ens else "amp_probability"
+        x_cut = float(getattr(cfg, "min_amp_prob", 0.75))
+        x_obs_min = float(df[x_col].min())
+        x_min = max(0.0, min(x_obs_min - 0.05, x_cut - 0.12))
+        x_max = min(1.05, max(1.02, float(df[x_col].max()) + 0.05))
+        x_title = "Probabilidad Consenso Antimicrobiana (AMP, Escala 0 a 1)"
+        cut_label = f"Corte AMP > {x_cut:.2f}"
+        plot_title = "Mapa de Viabilidad Terapéutica: Seguridad (HC50) vs. Potencia Antimicrobiana (AMP)"
+        x_hover_line = "Consenso AMP: %{x:.2f}<br>"
+    else:
+        x_col = "acp_score"
+        x_cut = float(cfg.min_acp_score)
+        x_obs_min = float(df["acp_score"].min())
+        x_min = max(0.0, min(x_obs_min - 0.15, x_cut - 0.30))
+        x_max = max(3.05, float(df["acp_score"].max()) + 0.15)
+        x_title = "Puntaje Integral Anticancerígeno (Escala 0 a 3)"
+        cut_label = f"Corte ACP > {x_cut:.2f}"
+        plot_title = "Mapa de Viabilidad Terapéutica: Seguridad Eritrocitaria (HC50) vs. Potencia Anticancerígena (Score ACP)"
+        x_hover_line = "Score ACP: %{x:.2f} / 3.0<br>"
+
     y_max = max(350.0, float(df["hc50_um"].max()) * 1.15)
 
     fig.add_shape(
         type="rect",
-        x0=cfg.min_acp_score,
+        x0=x_cut,
         x1=x_max,
         y0=cfg.min_hc50_um,
         y1=y_max,
@@ -1486,11 +1508,11 @@ def plot_viability_quadrants(
     )
 
     fig.add_vline(
-        x=cfg.min_acp_score,
+        x=x_cut,
         line_width=2,
         line_dash="dash",
         line_color="#DC2626",
-        annotation_text=f"Corte ACP > {cfg.min_acp_score:.2f}",
+        annotation_text=cut_label,
         annotation_position="bottom right",
     )
     fig.add_hline(
@@ -1519,7 +1541,7 @@ def plot_viability_quadrants(
 
     fig.add_trace(
         go.Scatter(
-            x=df["acp_score"],
+            x=df[x_col],
             y=df["hc50_um"],
             mode="markers+text",
             text=labels,
@@ -1549,8 +1571,8 @@ def plot_viability_quadrants(
             ].values,
             hovertemplate=(
                 "<b>%{text}</b> (%{customdata[0]})<br>"
-                "Score ACP: %{x:.2f} / 3.0<br>"
-                "HC50 Predicha: %{y:.1f} µM<br>"
+                + x_hover_line
+                + "HC50 Predicha: %{y:.1f} µM<br>"
                 "Tox + Hemo: %{marker.color:.2f}<br>"
                 "Índice de Selectividad (SI): %{customdata[1]:.2f}<br>"
                 "Deseabilidad (D): %{customdata[2]:.3f}<br>"
@@ -1561,11 +1583,8 @@ def plot_viability_quadrants(
     )
 
     fig.update_layout(
-        title=(
-            "Mapa de Viabilidad Terapéutica: Seguridad Eritrocitaria (HC50) vs. "
-            "Potencia Anticancerígena (Score ACP)"
-        ),
-        xaxis=dict(title="Puntaje Integral Anticancerígeno (Escala 0 a 3)", range=[1.2, x_max]),
+        title=plot_title,
+        xaxis=dict(title=x_title, range=[x_min, x_max]),
         yaxis=dict(title="HC50 Predicha (µM)", range=[0.0, y_max]),
         template="plotly_white",
         height=500,

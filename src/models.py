@@ -50,6 +50,11 @@ class HelicalVectorResult:
     sec_struct_sheet_frac: float = 0.0  # Fracción Biopython Sheet [E, M, A, L]
     conformational_warnings: List[str] = field(default_factory=list)
     wheel_points: List[ResidueWheelPoint] = field(default_factory=list)
+    hydrophobic_moment_3d: Optional[float] = None
+    helix_content_3d_pct: Optional[float] = None
+    mean_plddt_3d: Optional[float] = None
+    structure_3d_backend: str = ""
+    structure_3d_is_fallback: Optional[bool] = None
 
 
 @dataclass
@@ -402,6 +407,22 @@ class PeptideRecord:
             "k_to_r_ratio": round(self.descriptors.k_to_r_ratio, 3),
             "non_polar_pct": round(self.descriptors.non_polar_pct, 2),
             "helix_propensity_pct": round(self.helical.helix_propensity_pct, 1),
+            "hydrophobic_moment_3d": (
+                round(self.helical.hydrophobic_moment_3d, 3)
+                if self.helical.hydrophobic_moment_3d is not None
+                else None
+            ),
+            "helix_content_3d_pct": (
+                round(self.helical.helix_content_3d_pct, 1)
+                if self.helical.helix_content_3d_pct is not None
+                else None
+            ),
+            "mean_plddt_3d": (
+                round(self.helical.mean_plddt_3d, 1)
+                if self.helical.mean_plddt_3d is not None
+                else None
+            ),
+            "structure_3d_backend": self.helical.structure_3d_backend or "",
             "sec_struct_helix_frac": round(self.helical.sec_struct_helix_frac, 3),
             "sec_struct_turn_frac": round(self.helical.sec_struct_turn_frac, 3),
             "sec_struct_sheet_frac": round(self.helical.sec_struct_sheet_frac, 3),

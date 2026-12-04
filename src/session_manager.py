@@ -158,6 +158,15 @@ def _reconstruct_peptide_record(
             conformational_warnings=list(hel_raw.get("conformational_warnings") or []),
             wheel_points=wheel_pts,
         )
+    if hel_raw.get("hydrophobic_moment_3d") is not None:
+        helical.hydrophobic_moment_3d = float(hel_raw["hydrophobic_moment_3d"])
+    if hel_raw.get("helix_content_3d_pct") is not None:
+        helical.helix_content_3d_pct = float(hel_raw["helix_content_3d_pct"])
+    if hel_raw.get("mean_plddt_3d") is not None:
+        helical.mean_plddt_3d = float(hel_raw["mean_plddt_3d"])
+    helical.structure_3d_backend = str(hel_raw.get("structure_3d_backend", ""))
+    if hel_raw.get("structure_3d_is_fallback") is not None:
+        helical.structure_3d_is_fallback = bool(hel_raw["structure_3d_is_fallback"])
 
     func_raw = raw.get("functional") or {}
     functional = FunctionalPrediction(

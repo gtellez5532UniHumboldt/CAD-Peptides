@@ -820,6 +820,19 @@ def predict_structure_3d(
     )
 
 
+def attach_structure_3d_to_record(
+    record: PeptideRecord,
+    report: Structure3DReport,
+) -> PeptideRecord:
+    """Sincroniza los descriptores geométricos 3D (`3D-HM`, hélice 3D, pLDDT) en `record.helical`."""
+    record.helical.hydrophobic_moment_3d = float(report.hydrophobic_moment_3d)
+    record.helical.helix_content_3d_pct = float(report.helix_content_3d_pct)
+    record.helical.mean_plddt_3d = float(report.mean_plddt) if report.mean_plddt is not None else None
+    record.helical.structure_3d_backend = str(report.source_backend)
+    record.helical.structure_3d_is_fallback = bool(report.is_fallback)
+    return record
+
+
 def build_3dmol_viewer_html(
     report: Structure3DReport,
     color_scheme: str = "hydrophobicity",

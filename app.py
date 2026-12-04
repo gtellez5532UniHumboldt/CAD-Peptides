@@ -33,6 +33,7 @@ from src.active_learning import (
     DEFAULT_WETLAB_DB_PATH,
     HAS_OPTUNA,
     WetLabAssayLog,
+    apply_wetlab_evidence_to_pool,
     generate_wetlab_assay_template_csv,
     ingest_wetlab_results_to_vault,
     parse_wetlab_assay_csv,
@@ -147,6 +148,7 @@ from src.structure_3d import (
     HAS_PY3DMOL,
     LocalESMFoldEngine,
     Structure3DReport,
+    attach_structure_3d_to_record,
     build_3dmol_viewer_html,
     get_default_local_esmfold_engine,
     plot_structure_3d_plotly,
@@ -454,6 +456,10 @@ def _purge_dynamic_widget_keys() -> None:
         "lock_sel_",
         "p4_lock_multiselect_",
         "chk_esm2_guide_",
+        "mb_tx_",
+        "mb_ty_",
+        "mb_tolx_",
+        "mb_toly_",
         "_prev_tbl_",
         "_prev_plt_",
     )
@@ -530,7 +536,7 @@ def reset_session_for_new_project(
         else {f"Gen_{r.generation}": True for r in new_pool}
     )
     st.session_state["selected_peptide_ids"] = list(custom_selected_ids or [])
-    st.session_state["infill_target_point"] = custom_infill_target
+    _set_infill_target_point(custom_infill_target)
     # Diferir la limpieza de widgets y sincronización del nombre de sesión al inicio
     # del próximo rerun (antes de que cualquier widget sea instanciado).
     st.session_state["_pending_purge_widgets"] = True
@@ -541,6 +547,12 @@ def reset_session_for_new_project(
         clear_3d=clear_3d,
         keep_3d_ids=None if clear_3d else [r.id for r in new_pool],
     )
+
+
+def _set_infill_target_point(target_dict: Optional[Dict[str, float]]) -> None:
+    """Actualiza la diana (X*, Y*) e incrementa la versión para refrescar widgets de Motor B."""
+    st.session_state["infill_target_point"] = dict(target_dict) if target_dict else None
+    st.session_state["infill_target_version"] = int(st.session_state.get("infill_target_version", 0)) + 1
 
 
 def _capture_undo_snapshot(action_label: str) -> None:
@@ -692,6 +704,8 @@ def init_session_state() -> None:
         st.session_state["vault_version"] = 0
     if "infill_target_point" not in st.session_state:
         st.session_state["infill_target_point"] = None
+    if "infill_target_version" not in st.session_state:
+        st.session_state["infill_target_version"] = 0
     if "selected_peptide_ids" not in st.session_state:
         st.session_state["selected_peptide_ids"] = []
     if "active_generations" not in st.session_state:
@@ -1073,6 +1087,10 @@ with st.sidebar:
 
     # 5. Guardar y Cargar Sesiones (.json en data/sessions/) — serialización bajo demanda
     with st.expander("💾 Guardar / Cargar Sesión", expanded=False):
+        st.caption(
+            "Incluye: pool, NNAAs, bloqueos manuales, resúmenes 3D, filtros, selección y diana (X*,Y*). "
+            "Los mapas UMAP/KDE, corridas Motor A/B, MSA y .pdb completos se recalculan bajo demanda."
+        )
         if "session_name_input" not in st.session_state:
             st.session_state["session_name_input"] = st.session_state["project_name"]
         session_name_input = st.text_input(
@@ -1204,6 +1222,17 @@ with col_hdr_left:
     )
 with col_hdr_right:
     proj_display = st.session_state.get("project_name", "Proyecto_Sin_Nombre")
+    hdr_target = st.session_state.get("infill_target_point")
+    target_badge_html = ""
+    if isinstance(hdr_target, dict) and hdr_target:
+        q_t = hdr_target.get("net_charge_ph7_4")
+        mu_t = hdr_target.get("mu_h")
+        if q_t is not None and mu_t is not None:
+            target_badge_html = (
+                f'<div style="font-size:0.71rem; color:#FBBF24;">'
+                f'🎯 Diana (X*,Y*): Q={float(q_t):+.2f} | μH={float(mu_t):.2f}'
+                f"</div>"
+            )
     st.markdown(
         f"""
         <div style="text-align:right; padding:0.45rem 0.85rem; border-radius:0.6rem;
@@ -1217,6 +1246,7 @@ with col_hdr_right:
             <div style="font-size:0.74rem; color:#CBD5E1;">
                 Pool activo: {len(filtered_pool)} / {len(peptide_pool)} | Plan: {cfg_sb.targeting_mode}
             </div>
+            {target_badge_html}
         </div>
         """,
         unsafe_allow_html=True,
@@ -1988,6 +2018,8 @@ with tab_mod2:
         )
         col_f1, col_f2, col_f3, col_f4, col_f5 = st.columns([1.0, 1.0, 1.0, 1.0, 1.1])
 
+        acp_disabled_m2 = cfg_current.targeting_mode == "AMP_FOCUSED"
+        amp_disabled_m2 = cfg_current.targeting_mode == "ACP_FOCUSED"
         with col_f1:
             min_acp_ui = st.slider(
                 "1. Corte Score ACP mín. (0–3):",
@@ -1995,6 +2027,8 @@ with tab_mod2:
                 max_value=2.95,
                 value=float(cfg_current.min_acp_score),
                 step=0.05,
+                disabled=acp_disabled_m2,
+                help="No aplica en perfil AMP_FOCUSED." if acp_disabled_m2 else "Umbral mínimo de Score ACP.",
                 key="m2_min_acp_slider",
             )
         with col_f2:
@@ -2004,6 +2038,8 @@ with tab_mod2:
                 max_value=0.95,
                 value=float(getattr(cfg_current, "min_amp_prob", 0.75)),
                 step=0.05,
+                disabled=amp_disabled_m2,
+                help="No aplica en perfil ACP_FOCUSED." if amp_disabled_m2 else "Umbral mínimo de consenso AMP.",
                 key="m2_min_amp_slider",
             )
         with col_f3:
@@ -2264,6 +2300,20 @@ with tab_mod3:
         m_db4.metric("AMP", cat_counts.get("AMP", 0))
         m_db5.metric("Hemolytic/Toxic", cat_counts.get("Hemolytic/Toxic", 0))
 
+        c_sync_opt1, c_sync_opt2, c_sync_opt3, c_sync_opt4 = st.columns([0.95, 0.95, 1.0, 1.1])
+        with c_sync_opt1:
+            chk_sync_dbaasp = st.checkbox("DBAASP v3", value=True, key="m3_chk_sync_dbaasp")
+        with c_sync_opt2:
+            chk_sync_dramp = st.checkbox("DRAMP FASTA", value=False, key="m3_chk_sync_dramp")
+        with c_sync_opt3:
+            num_sync_limit = st.number_input(
+                "Lote remoto:", min_value=10, max_value=100, value=30, step=10, key="m3_num_sync_limit"
+            )
+        with c_sync_opt4:
+            num_sync_offset = st.number_input(
+                "Offset DBAASP:", min_value=0, max_value=5000, value=0, step=30, key="m3_num_sync_offset"
+            )
+
         col_btn_sync, col_btn_recalc = st.columns(2)
         with col_btn_sync:
             if st.button(
@@ -2272,7 +2322,12 @@ with tab_mod3:
                 width="stretch",
             ):
                 sync_client = AsyncDatabaseSyncClient(vault_db)
-                sync_res = sync_client.sync_all_blocking(max_remote_records=30)
+                sync_res = sync_client.sync_all_blocking(
+                    max_remote_records=int(num_sync_limit),
+                    enable_dramp=bool(chk_sync_dramp),
+                    dbaasp_offset=int(num_sync_offset),
+                    enable_dbaasp=bool(chk_sync_dbaasp),
+                )
                 st.session_state["last_sync_report"] = sync_res
                 st.session_state["vault_version"] += 1
                 st.rerun()
@@ -2294,7 +2349,7 @@ with tab_mod3:
             st.info(
                 f"**Reporte de Sincronización Asíncrona{fb_badge}:** "
                 + " | ".join(rep.get("messages", []))
-                + f" (Total en bóveda: **{rep.get('total_in_vault', len(df_vault_all))}** secuencias)."
+                + f" (+{rep.get('new_remote_entries', 0)} nuevas remotas | Total en bóveda: **{rep.get('total_in_vault', len(df_vault_all))}**)."
             )
 
     with col_db_sync2:
@@ -2709,11 +2764,12 @@ with tab_mod3:
             if st.button("🎯 Fijar Punto Objetivo (X*, Y*) en Sesión", width="stretch"):
                 idx_hs = hs_option_labels.index(selected_hs_label)
                 chosen_hs = hotspots_list[idx_hs]
-                st.session_state["infill_target_point"] = chosen_hs.target_descriptors
+                _set_infill_target_point(chosen_hs.target_descriptors)
                 st.success(
                     f"Punto objetivo {chosen_hs.hotspot_id} guardado en st.session_state['infill_target_point']: "
                     f"{chosen_hs.target_descriptors}"
                 )
+                st.rerun()
     else:
         st.info("No se detectaron zonas subexploradas con suficiente soporte de vecinos reales bajo la configuración actual.")
 
@@ -3237,10 +3293,16 @@ with tab_panel4:
             # Detectar si el usuario fijó un Hotspot desde el Módulo 3 o Panel 5 (Optuna BO)
             saved_hotspot: Optional[Dict[str, float]] = st.session_state.get("infill_target_point")
             if saved_hotspot:
-                st.info(
-                    f"📌 **Punto Objetivo importado (Módulo 3 / Optuna BO):** `{saved_hotspot}`. "
-                    "Las coordenadas `(X*, Y*)` se autocompletan al seleccionar cualquiera de sus descriptores."
-                )
+                c_hs_info, c_hs_clr = st.columns([4.0, 1.0])
+                with c_hs_info:
+                    st.info(
+                        f"📌 **Punto Objetivo importado (Módulo 3 / Optuna BO):** `{saved_hotspot}`. "
+                        "Las coordenadas `(X*, Y*)` se sincronizan al seleccionar cualquiera de sus descriptores."
+                    )
+                with c_hs_clr:
+                    if st.button("✖ Limpiar Diana", width="stretch", key="btn_mb_clear_target"):
+                        _set_infill_target_point(None)
+                        st.rerun()
 
             col_mb_m1, col_mb_m2, col_mb_m3 = st.columns([1.15, 1.35, 1.15])
             with col_mb_m1:
@@ -3333,6 +3395,7 @@ with tab_panel4:
                 default_target_y = round(curr_seed_y * 1.05 + 0.05, 2)
 
             is_free_mode = mb_obj_mode == "pareto_free_3obj"
+            t_ver = int(st.session_state.get("infill_target_version", 0))
             if not is_free_mode:
                 col_mb_t1, col_mb_t2, col_mb_t3, col_mb_t4 = st.columns(4)
                 with col_mb_t1:
@@ -3341,6 +3404,7 @@ with tab_panel4:
                         value=float(default_target_x),
                         step=0.1,
                         format="%.2f",
+                        key=f"mb_tx_{p4_seed_rec.id}_{mb_x_col}_{t_ver}",
                     )
                 with col_mb_t2:
                     mb_target_y = st.number_input(
@@ -3348,6 +3412,7 @@ with tab_panel4:
                         value=float(default_target_y),
                         step=0.05,
                         format="%.2f",
+                        key=f"mb_ty_{p4_seed_rec.id}_{mb_y_col}_{t_ver}",
                     )
                 with col_mb_t3:
                     mb_tol_x = st.number_input(
@@ -3356,6 +3421,7 @@ with tab_panel4:
                         value=float(max(0.10, round(abs(mb_target_x - curr_seed_x) * 0.35, 2))),
                         step=0.05,
                         format="%.2f",
+                        key=f"mb_tolx_{p4_seed_rec.id}_{mb_x_col}_{t_ver}",
                     )
                 with col_mb_t4:
                     mb_tol_y = st.number_input(
@@ -3364,6 +3430,7 @@ with tab_panel4:
                         value=float(max(0.03, round(abs(mb_target_y - curr_seed_y) * 0.35, 2))),
                         step=0.02,
                         format="%.2f",
+                        key=f"mb_toly_{p4_seed_rec.id}_{mb_y_col}_{t_ver}",
                     )
             else:
                 mb_target_x = float(default_target_x)
@@ -3659,14 +3726,25 @@ with tab_panel5:
                     key="p5_color_3d",
                 )
 
+            p5_local_allow_api = False
             if backend_3d_choice == "esmfold_local":
                 st.caption(
                     "ℹ️ **ESMFold Local (`facebook/esmfold_v1`):** corre en tu GPU CUDA (fp16 en ESM + trunk fp32) "
                     "con caché PDB en disco (`data/cache/structures_3d/`). La primera ejecución descarga ~2.7 GB una única vez."
                 )
+                p5_local_allow_api = st.checkbox(
+                    "Permitir respaldo a API remota ESMFold si falla el motor local",
+                    value=False,
+                    key="p5_local_allow_api",
+                )
 
             uploaded_pdb_str: Optional[str] = None
             if backend_3d_choice == "upload_pdb":
+                if len(chosen_3d_ids) > 1:
+                    st.warning(
+                        "⚠️ En modo **Importar PDB Externo** se evaluará únicamente el **primer candidato seleccionado** "
+                        "para evitar generar respaldos idealizados silenciosos en el resto."
+                    )
                 up_pdb = st.file_uploader(
                     "Sube un archivo `.pdb` generado en PEP-FOLD4, AlphaFold3 o ColabFold (se asignará al primer candidato seleccionado):",
                     type=["pdb", "ent"],
@@ -3678,16 +3756,22 @@ with tab_panel5:
             if st.button("🧬 Ejecutar Validación Estructural 3D", type="primary", key="btn_run_p5_3d"):
                 if not chosen_3d_ids:
                     st.warning("Selecciona al menos un péptido candidato.")
+                elif backend_3d_choice == "upload_pdb" and not uploaded_pdb_str:
+                    st.error("Sube primero un archivo `.pdb` válido para el modo Importar PDB.")
                 else:
+                    target_3d_ids = chosen_3d_ids[:1] if backend_3d_choice == "upload_pdb" else chosen_3d_ids
                     reports_map: Dict[str, Structure3DReport] = dict(st.session_state["p5_structure_3d_reports"])
                     local_fold_eng = _get_cached_local_esmfold_engine() if backend_3d_choice == "esmfold_local" else None
+                    eff_allow_net = (backend_3d_choice == "auto") or (
+                        backend_3d_choice == "esmfold_local" and bool(p5_local_allow_api)
+                    )
                     spinner_msg = (
                         "Plegando en GPU local con `facebook/esmfold_v1` (primera vez puede tardar por descarga de pesos ~2.7 GB)..."
                         if backend_3d_choice == "esmfold_local"
                         else "Ejecutando plegamiento y análisis geométrico 3D (`3D-HM`, `Rg`, hélice 3D)..."
                     )
                     with st.spinner(spinner_msg):
-                        for idx_r, rid in enumerate(chosen_3d_ids):
+                        for idx_r, rid in enumerate(target_3d_ids):
                             rec_obj = rec_by_id_3d[rid]
                             pdb_override = uploaded_pdb_str if (backend_3d_choice == "upload_pdb" and idx_r == 0) else None
                             rep = predict_structure_3d(
@@ -3697,14 +3781,15 @@ with tab_panel5:
                                     if backend_3d_choice == "esmfold_local"
                                     else ("idealized" if backend_3d_choice == "idealized" else "auto")
                                 ),
-                                allow_network=(backend_3d_choice == "auto"),
+                                allow_network=eff_allow_net,
                                 uploaded_pdb_text=pdb_override,
                                 uploaded_source_label="Uploaded_PDB_PEPFOLD4_AF3",
                                 local_engine=local_fold_eng,
                             )
                             reports_map[rid] = rep
+                            attach_structure_3d_to_record(rec_obj, rep)
                     st.session_state["p5_structure_3d_reports"] = reports_map
-                    st.success(f"Análisis 3D completado para {len(chosen_3d_ids)} candidato(s).")
+                    st.success(f"Análisis 3D completado para {len(target_3d_ids)} candidato(s) y sincronizado al pool.")
 
             stored_3d: Dict[str, Structure3DReport] = st.session_state.get("p5_structure_3d_reports", {})
             active_reports = [stored_3d[rid] for rid in chosen_3d_ids if rid in stored_3d]
@@ -3720,6 +3805,14 @@ with tab_panel5:
                     key="p5_inspect_3d_id",
                 )
                 sel_rep = stored_3d[inspect_3d_id]
+
+                if sel_rep.is_fallback:
+                    st.warning(
+                        f"⚠️ **Modelo Geométrico Idealizado (`{sel_rep.source_backend}`):** "
+                        "respaldo determinista offline; no representa plegamiento predictivo ni pLDDT real."
+                    )
+                else:
+                    st.success(f"✅ **Plegamiento 3D Real (`{sel_rep.source_backend}`)**")
 
                 for w_msg in sel_rep.warnings:
                     st.warning(f"⚠️ {w_msg}")
@@ -3898,18 +3991,27 @@ with tab_panel5:
                         )
                     st.session_state["vault_version"] += 1
                     if res_wl["suite_retrained"]:
-                        st.session_state["conformal_plm_suite"] = get_or_train_conformal_suite(
+                        suite_wl = get_or_train_conformal_suite(
                             vault=vault_db,
                             engine=_get_cached_plm_engine(),
                             force_retrain=False,
                         )
-                    invalidate_derived_caches(keep_3d_ids=[r.id for r in st.session_state["peptide_pool"]])
+                        st.session_state["conformal_plm_suite"] = suite_wl
+                        evaluate_pool_with_plm_conformal(
+                            st.session_state["peptide_pool"],
+                            conformal_suite=suite_wl,
+                            filter_cfg=st.session_state["filter_config"],
+                            engine=_get_cached_plm_engine(),
+                        )
+                    n_pool_wl = apply_wetlab_evidence_to_pool(st.session_state["peptide_pool"], parsed_wl)
                     st.success(
                         f"Registradas {res_wl['logged_count']} mediciones individuales "
                         f"→ consolidadas en {res_wl['consolidated_peptides']} péptido(s) "
-                        f"(Bóveda: +{res_wl['vault_inserted']} nuevos, {res_wl['vault_updated']} actualizados"
+                        f"(Bóveda: +{res_wl['vault_inserted']} nuevos, {res_wl['vault_updated']} actualizados; "
+                        f"Pool activo actualizado: {n_pool_wl}"
                         + (" | Suite PLM+Conformal recalibrada ✅)." if res_wl["suite_retrained"] else ").")
                     )
+                    invalidate_derived_caches(keep_3d_ids=[r.id for r in st.session_state["peptide_pool"]])
                     st.rerun()
                 else:
                     st.error("No se pudieron parsear filas válidas del CSV.")
@@ -3986,11 +4088,12 @@ with tab_panel5:
             if st.button("🚀 Enviar Blanco Bayesiano al Motor B (Panel 4)", key="btn_send_bo_p4"):
                 idx_bo = [f"{s.suggestion_id} — {s.rationale}" for s in bo_sugs].index(bo_sel_lbl)
                 chosen_bo = bo_sugs[idx_bo]
-                st.session_state["infill_target_point"] = chosen_bo.target_descriptors
+                _set_infill_target_point(chosen_bo.target_descriptors)
                 st.success(
                     f"Blanco {chosen_bo.suggestion_id} fijado en `st.session_state['infill_target_point']`. "
                     "Ve al Panel 4 → Motor B para generar mutantes dirigidos a estas coordenadas."
                 )
+                st.rerun()
 
 
 # ============================================================================
