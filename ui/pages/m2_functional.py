@@ -10,6 +10,7 @@ from src.functional_mod2 import (
     TARGETING_PROFILES,
     apply_viability_filters_to_pool,
     compute_cavaco_half_life_detailed,
+    evaluate_pool_with_external_predictors,
     evaluate_pool_with_plm_conformal,
     get_connectors_status,
     plot_cavaco_halflife_breakdown,
@@ -36,13 +37,20 @@ else:
     )
 
     # Semáforo epistémico del pool visible
+    n_pub_local_m2 = sum(
+        1
+        for r in filtered_pool
+        if r.functional.prediction_source in ("Published_Local_Models_Batch", "Hybrid_Published_Local_Plus_QSAR")
+    )
     n_heur_m2 = sum(
         1 for r in filtered_pool if r.functional.is_heuristic_fallback and not r.functional.is_experimental_ref
     )
     n_plm_in_m2 = sum(
         1
         for r in filtered_pool
-        if (not r.functional.is_heuristic_fallback) and r.functional.ad_status in ("In-Domain", "Borderline")
+        if (not r.functional.is_heuristic_fallback)
+        and str(r.functional.prediction_source).startswith("PLM_Conformal")
+        and r.functional.ad_status in ("In-Domain", "Borderline")
     )
     n_plm_ood_m2 = sum(
         1
@@ -52,44 +60,86 @@ else:
     n_exp_m2 = sum(
         1 for r in filtered_pool if r.functional.is_experimental_ref or r.functional.experimental_reference is not None
     )
-    ev_c1, ev_c2, ev_c3, ev_c4 = st.columns(4)
-    ev_c1.metric("⚠️ QSAR Heurístico Local", n_heur_m2)
-    ev_c2.metric("🧠 Conformal 90% (In/Border)", n_plm_in_m2)
-    ev_c3.metric("🚫 Out-of-Domain (AD)", n_plm_ood_m2)
-    ev_c4.metric("🧪 Ref. Experimental", n_exp_m2)
+    ev_c1, ev_c2, ev_c3, ev_c4, ev_c5 = st.columns(5)
+    ev_c1.metric("⚠️ Con Canales QSAR", n_heur_m2)
+    ev_c2.metric("🔌 Modelos Publicados", n_pub_local_m2)
+    ev_c3.metric("🧠 Conformal 90% (In/Border)", n_plm_in_m2)
+    ev_c4.metric("🚫 Out-of-Domain (AD)", n_plm_ood_m2)
+    ev_c5.metric("🧪 Ref. Experimental", n_exp_m2)
     if n_heur_m2 > 0:
         st.warning(
-            f"**Nivel de evidencia epistémica:** {n_heur_m2}/{len(filtered_pool)} péptido(s) visibles usan "
-            "únicamente **heurísticas QSAR locales deterministas** (`QSAR_Heuristic_Local`). "
-            "Ejecuta **🧠 Evaluar Pool (ESM-2 + Conformal 90%)** antes de seleccionar candidatos para síntesis."
+            f"**Nivel de evidencia epistémica:** {n_heur_m2}/{len(filtered_pool)} péptido(s) visibles conservan "
+            "al menos un canal **heurístico QSAR local** (especialmente ACP web-only cuando no está en modo `AMP_FOCUSED`). "
+            "Ejecuta **🔌 Evaluar Pool con Modelos Publicados Locales** o **🧠 Evaluar Pool (ESM-2 + Conformal 90%)** antes de seleccionar candidatos."
         )
 
-    # 1. Estado de los 12 Conectores Predictivos Redundantes
+    # 1. Estado y Ejecución Batch de los 12 Conectores Predictivos
     conn_status = get_connectors_status()
-    all_connectors_heuristic = all(v["is_heuristic_only"] for v in conn_status.values())
+    installed_ext_keys = [k for k, v in conn_status.items() if v["external_installed"]]
     with st.expander(
-        "🔌 Estado de la Batería de 12 Conectores Predictivos (`AntiCP2`, `MLACP2`, `xDeep-AcPEP`, "
-        "`ACP-BC`, `ENNAACT`, `PyAMPA`, `Macrel`, `amPEPpy`, `CAMPr4`, `DBAASP-PGA`, `ToxinPred3`, `HemoPI2`)",
+        f"🔌 Batería de 12 Conectores Predictivos ({len(installed_ext_keys)}/12 Modelos Oficiales Locales Instalados)",
         expanded=False,
     ):
         conn_rows = [
             {
-                "Conector": k,
+                "Conector": v.get("name", k),
+                "Repositorio / Fuente": v.get("upstream_repo", "-"),
+                "Entorno / Runtime": v.get("runtime_env", "-"),
                 "Función y Arquitectura": v["description"],
                 "Backend Activo": v["active_backend"],
-                "Modo": (
-                    "✅ CLI Externo (Batch)"
+                "Estado": (
+                    "✅ Modelo Oficial Local"
                     if v["external_installed"]
                     else (
-                        "⚠️ CLI No Instalado (Fallback QSAR)"
+                        "⚠️ Adaptador CLI sin instalar"
                         if v.get("has_external_adapter")
-                        else "🧪 Heurística QSAR Local (Sin conector externo)"
+                        else "🌐 Solo Web Server (QSAR Local)"
                     )
                 ),
             }
             for k, v in conn_status.items()
         ]
-        st.dataframe(pd.DataFrame(conn_rows), width="stretch")
+        st.dataframe(pd.DataFrame(conn_rows), width="stretch", hide_index=True)
+
+        if installed_ext_keys:
+            c_ext1, c_ext2 = st.columns([2.1, 1.0])
+            with c_ext1:
+                sel_ext_connectors = st.multiselect(
+                    "Modelos oficiales publicados locales a ejecutar en lote:",
+                    options=installed_ext_keys,
+                    default=installed_ext_keys,
+                    format_func=lambda k: conn_status[k].get("name", k),
+                    key="m2_ext_connectors_sel",
+                )
+            with c_ext2:
+                st.markdown("&nbsp;", unsafe_allow_html=True)
+                if st.button(
+                    "🔌 Evaluar Pool con Modelos Publicados Locales (Batch Real)",
+                    type="primary",
+                    width="stretch",
+                    key="btn_eval_external_predictors",
+                ):
+                    if not sel_ext_connectors:
+                        st.warning("Selecciona al menos un predictor local instalado.")
+                    else:
+                        with st.spinner("Ejecutando entornos sidecar publicados en lote (FASTA batch)..."):
+                            ext_summary = evaluate_pool_with_external_predictors(
+                                st.session_state["peptide_pool"],
+                                filter_cfg=st.session_state["filter_config"],
+                                selected_connectors=sel_ext_connectors,
+                            )
+                            st.session_state["m2_last_ext_batch_summary"] = ext_summary
+                            invalidate_derived_caches(
+                                keep_3d_ids=[r.id for r in st.session_state["peptide_pool"]]
+                            )
+                        st.rerun()
+            last_ext_summary = st.session_state.get("m2_last_ext_batch_summary")
+            if last_ext_summary and last_ext_summary.get("executed_connectors"):
+                st.success(
+                    f"Último lote real ejecutado: `{', '.join(last_ext_summary['executed_connectors'])}` | "
+                    f"Registros actualizados: `{last_ext_summary.get('updated_records', 0)}` | "
+                    f"Aciertos por conector: `{last_ext_summary.get('per_connector_hits', {})}`"
+                )
 
     # 1B. Suite ML Calibrada (ESM-2 + Morgan RDKit + Conformal Prediction 90% + AD)
     with st.expander(
@@ -369,10 +419,21 @@ else:
 
     # 4. Comparación de Predictores Redundantes (5x ACP y 5x AMP)
     st.markdown("#### 🔬 Consenso y Comparación de Herramientas Redundantes (5 Modelos Anticáncer + 5 Modelos Antimicrobianos)")
-    if all_connectors_heuristic:
+    has_real_pub_batch = any(
+        r.functional.prediction_source in ("Published_Local_Models_Batch", "Hybrid_Published_Local_Plus_QSAR")
+        for r in filtered_pool
+    )
+    if not has_real_pub_batch:
         st.info(
-            "ℹ️ **Estimación QSAR heurística local:** Ningún predictor CLI externo (`AntiCP2`, `ToxinPred3`, etc.) "
-            "está instalado; estas barras comparan perfiles QSAR deterministas locales y no inferencia de modelos ML publicados."
+            "ℹ️ **Estado actual — Perfiles QSAR locales:** Todavía no ejecutaste **🔌 Evaluar Pool con Modelos Publicados Locales** "
+            "para esta cohorte. Los canales `Macrel`, `amPEPpy`, `PyAMPA`, `ToxinPred3` y `HemoPI2` pueden evaluarse localmente con modelos publicados reales; "
+            "los canales ACP (`MLACP2`, `xDeep-AcPEP`, `ACP-BC`, `ENNAACT`), `CAMPr4` y `DBAASP-PGA` permanecen como aproximaciones QSAR."
+        )
+    else:
+        st.caption(
+            "🔌 **Canales AMP (`Macrel`, `amPEPpy`, `PyAMPA`)** actualizados con modelos publicados locales; "
+            "los 5 canales ACP (`AntiCP2`, `MLACP2`, `xDeep-AcPEP`, `ACP-BC`, `ENNAACT`), `CAMPr4` y `DBAASP-PGA` "
+            "siguen siendo aproximaciones QSAR locales (sin paquete/CLI local oficial)."
         )
     col_red_acp, col_red_amp = st.columns(2)
     with col_red_acp:
@@ -410,10 +471,19 @@ else:
 
     # 6. Mapas de Calor de 6 Tejidos Tumorales (xDeep-AcPEP) y 11 Cepas Patógenas (PyAMPA)
     st.markdown("#### 🧫 Mapas de Actividad Específica por Tejido Tumoral (`xDeep-AcPEP`) y Cepa Microbiana (`PyAMPA`)")
-    if all_connectors_heuristic:
+    has_real_pyampa_strains = any(
+        "PyAMPA" in str(r.functional.connector_backends.get("pyampa", ""))
+        for r in filtered_pool
+    )
+    if has_real_pyampa_strains:
+        st.caption(
+            "🧪 **Cepas `PyAMPA`**: predicción real desde `activities_model.pkl` (transformada de MIC a actividad [0–1]). "
+            "**Tejidos `xDeep-AcPEP`**: estimación paramétrica local (herramienta solo disponible en servidor web)."
+        )
+    else:
         st.info(
-            "ℹ️ **Simulación heurística por tejido/cepa:** Sin adaptadores externos instalados, estos mapas aplican "
-            "desplazamientos paramétricos sobre la estimación QSAR base y deben interpretarse como guía exploratoria."
+            "ℹ️ **Simulación heurística por tejido/cepa:** Ejecuta **🔌 Evaluar Pool con Modelos Publicados Locales** "
+            "para poblar el mapa de 11 cepas con el modelo `PyAMPA` real; el mapa `xDeep-AcPEP` permanece como guía exploratoria local."
         )
     col_t1, col_t2 = st.columns(2)
     with col_t1:

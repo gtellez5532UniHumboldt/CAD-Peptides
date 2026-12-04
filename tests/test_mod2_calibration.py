@@ -23,16 +23,20 @@ from src.ingest_panel0 import load_monomer_dictionary, parse_modified_sequence_s
 from src.models import PeptideRecord
 
 
-def test_connectors_status_is_honest_about_unintegrated_models():
+def test_connectors_status_is_honest_about_unintegrated_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("src.external_predictors.PREDICTORS_ROOT", tmp_path / "missing_predictors")
+    monkeypatch.setattr("src.functional_mod2.shutil.which", lambda _n: None)
     status = get_connectors_status()
-    assert status["anticp2"]["has_external_adapter"] is True
-    assert status["toxinpred3"]["has_external_adapter"] is True
+    for key in ("anticp2", "toxinpred3", "hemopi2", "macrel", "ampeppy", "pyampa"):
+        assert status[key]["has_external_adapter"] is True
+        assert status[key]["external_installed"] is False
+        assert status[key]["is_heuristic_only"] is True
 
-    for key in ("mlacp2", "xdeep_acpep", "acp_bc", "ennaact", "pyampa", "macrel", "ampeppy", "campr4", "dbaasp_pga", "hemopi2"):
+    for key in ("mlacp2", "xdeep_acpep", "acp_bc", "ennaact", "campr4", "dbaasp_pga"):
         assert status[key]["has_external_adapter"] is False
         assert status[key]["external_installed"] is False
         assert status[key]["is_heuristic_only"] is True
-        assert "Sin adaptador externo" in status[key]["active_backend"]
+        assert "Sin adaptador" in status[key]["active_backend"]
 
 
 def test_anti_reward_hacking_blocks_poly_arg_exploitation():

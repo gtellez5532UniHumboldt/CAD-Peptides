@@ -1,5 +1,6 @@
 # Python environments & bytecode
 .venv/
+.predictors/
 venv/
 env/
 __pycache__/

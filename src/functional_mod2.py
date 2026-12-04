@@ -41,6 +41,14 @@ import numpy as np
 import pandas as pd
 
 from src.developability import PROTEASE_BLOCKING_NNAAS
+from src.external_predictors import (
+    get_external_predictors_status,
+    run_ampeppy_batch,
+    run_hemopi2_batch,
+    run_macrel_batch,
+    run_pyampa_batch,
+    run_toxinpred3_sidecar_batch,
+)
 from src.models import (
     DevelopabilityReport,
     FilterConfig,
@@ -308,8 +316,15 @@ def scan_merci_motifs(sequence: str) -> Tuple[List[str], List[str]]:
 # 2. SUITE AMPLIADA DE CONECTORES PREDICTIVOS REDUNDANTES (ACP, AMP, TOX, HEMO)
 # ============================================================================
 
-# Herramientas que cuentan con adaptador CLI externo implementado (invocación por lotes)
-_IMPLEMENTED_EXTERNAL_ADAPTERS = {"anticp2", "toxinpred3"}
+# Herramientas que cuentan con adaptador externo/sidecar implementado (invocación por lotes)
+_IMPLEMENTED_EXTERNAL_ADAPTERS = {
+    "anticp2",
+    "toxinpred3",
+    "hemopi2",
+    "macrel",
+    "ampeppy",
+    "pyampa",
+}
 
 
 def _check_external_tool(
@@ -317,9 +332,13 @@ def _check_external_tool(
     cli_name: Optional[str] = None,
     has_adapter: bool = False,
 ) -> Tuple[bool, str]:
-    """Verifica disponibilidad real de un adaptador CLI externo implementado (sin falsos positivos)."""
+    """Verifica disponibilidad real de un adaptador CLI/sidecar implementado (sin falsos positivos)."""
     if not has_adapter:
-        return False, "Heurística QSAR Local (Sin adaptador externo)"
+        return False, "Heurística QSAR Local (Sin adaptador local — Solo Web)"
+    status_map = get_external_predictors_status(which_fn=shutil.which)
+    if module_name in status_map:
+        info = status_map[module_name]
+        return bool(info["external_installed"]), str(info["active_backend"])
     exe = shutil.which(cli_name or module_name)
     if exe:
         return True, f"CLI Batch ({Path(exe).name})"
@@ -328,32 +347,7 @@ def _check_external_tool(
 
 def get_connectors_status() -> Dict[str, Dict[str, Any]]:
     """Devuelve el estado honesto de disponibilidad y tipo de backend de los 12 conectores del Módulo 2."""
-    tools = [
-        ("anticp2", "anticp2", "AntiCP 2.0 (ACP: Extra-Trees sobre AAC/DPC + motivos MERCI)"),
-        ("mlacp2", "mlacp2", "MLACP 2.0 (ACP: Meta-modelo de ensamble RF + SVM + CNN)"),
-        ("xdeep_acpep", "xdeep_acpep", "xDeep-AcPEP (ACP: CNN Multitarea e IC50 en 6 tejidos tumorales)"),
-        ("acp_bc", "acp_bc", "ACP-BC (ACP: Fusión de canales Bi-LSTM + BERT + Química)"),
-        ("ennaact", "ennaact", "ENNAACT / ACPP (ACP: Clasificador neuronal anfipático/CTD)"),
-        ("pyampa", "pyampa", "PyAMPA + Cavaco (AMP: RF 2-mers, CPP, 11 Cepas & Vida Media)"),
-        ("macrel", "macrel", "Macrel (AMP: Random Forest sobre 22 descriptores baja tasa FP)"),
-        ("ampeppy", "amPEP", "amPEPpy (AMP: Random Forest sobre descriptores CTD)"),
-        ("campr4", "campr4", "CAMPr4 (AMP: Consenso multivariable RF + SVM + ANN)"),
-        ("dbaasp_pga", "dbaasp", "DBAASP-PGA (AMP: Algoritmo biofísico de propensión antibacteriana)"),
-        ("toxinpred3", "toxinpred3", "ToxinPred 3.0 (Toxicidad: Extra-Trees AAC/DPC + MERCI)"),
-        ("hemopi2", "hemopi2", "HemoPI 2.0 (Hemólisis: Clasificación RF y Regresión HC50 µM)"),
-    ]
-    status: Dict[str, Dict[str, Any]] = {}
-    for key, cli, desc in tools:
-        has_adapter = key in _IMPLEMENTED_EXTERNAL_ADAPTERS
-        is_ext, backend = _check_external_tool(key, cli, has_adapter=has_adapter)
-        status[key] = {
-            "has_external_adapter": has_adapter,
-            "external_installed": is_ext,
-            "active_backend": backend,
-            "is_heuristic_only": not is_ext,
-            "description": desc,
-        }
-    return status
+    return get_external_predictors_status(which_fn=shutil.which)
 
 
 def run_anticp2_batch(sequences: Sequence[str], timeout_sec: int = 30) -> Dict[str, float]:
@@ -371,7 +365,7 @@ def run_anticp2_batch(sequences: Sequence[str], timeout_sec: int = 30) -> Dict[s
             fasta_lines = [f">seq_{idx}\n{seq}" for idx, seq in enumerate(unique_seqs)]
             in_fa.write_text("\n".join(fasta_lines) + "\n", encoding="utf-8")
             subprocess.run(
-                [cli_anticp2, "-i", str(in_fa), "-o", str(out_csv), "-m", "1"],
+                [cli_anticp2, "-i", str(in_fa), "-o", str(out_csv), "-m", "1", "-d", "2"],
                 check=True,
                 capture_output=True,
                 timeout=timeout_sec,
@@ -390,7 +384,7 @@ def run_anticp2_batch(sequences: Sequence[str], timeout_sec: int = 30) -> Dict[s
 
 
 def run_toxinpred3_batch(sequences: Sequence[str], timeout_sec: int = 30) -> Dict[str, float]:
-    """Ejecuta ToxinPred 3.0 CLI en un único lote FASTA para evitar N subprocesos por secuencia."""
+    """Ejecuta ToxinPred 3.0 CLI del PATH en un único lote FASTA (modo Python AAC+DPC `-m 1 -d 2`)."""
     cli_path = shutil.which("toxinpred3")
     unique_seqs = [s.strip().upper() for s in dict.fromkeys(sequences) if s and s.strip()]
     if not cli_path or not unique_seqs:
@@ -404,7 +398,7 @@ def run_toxinpred3_batch(sequences: Sequence[str], timeout_sec: int = 30) -> Dic
             fasta_lines = [f">seq_{idx}\n{seq}" for idx, seq in enumerate(unique_seqs)]
             in_fa.write_text("\n".join(fasta_lines) + "\n", encoding="utf-8")
             subprocess.run(
-                [cli_path, "-i", str(in_fa), "-o", str(out_csv)],
+                [cli_path, "-i", str(in_fa), "-o", str(out_csv), "-m", "1", "-d", "2"],
                 check=True,
                 capture_output=True,
                 timeout=timeout_sec,
@@ -414,7 +408,7 @@ def run_toxinpred3_batch(sequences: Sequence[str], timeout_sec: int = 30) -> Dic
                     rows = list(csv.DictReader(fh))
                 for idx, row in enumerate(rows):
                     if idx < len(unique_seqs):
-                        raw_val = row.get("ML_Score", row.get("Score", ""))
+                        raw_val = row.get("ML Score", row.get("ML_Score", row.get("Score", "")))
                         if raw_val != "":
                             results[unique_seqs[idx]] = float(np.clip(float(raw_val), 0.01, 0.99))
     except Exception:
@@ -1331,6 +1325,169 @@ def evaluate_pool_functional_batch(
             cli_toxinpred3_override=toxinpred3_map.get(rec.canonical_sequence.strip().upper()),
         )
     return list(records)
+
+
+def evaluate_pool_with_external_predictors(
+    records: Sequence[PeptideRecord],
+    filter_cfg: Optional[FilterConfig] = None,
+    desirability_weights: Optional[Dict[str, float]] = None,
+    selected_connectors: Optional[Sequence[str]] = None,
+    use_cache: bool = True,
+) -> Dict[str, Any]:
+    """
+    Evalúa en lote las secuencias activas usando los modelos publicados instalados
+    localmente en los entornos sidecar `.predictors/` (`Macrel`, `amPEPpy`, `PyAMPA`,
+    `ToxinPred 3.0`, `HemoPI 2.0` y `AntiCP 2.0` si estuviera instalado).
+    """
+    cfg = filter_cfg or FilterConfig()
+    mode = getattr(cfg, "targeting_mode", "MIXED_DUAL")
+    status_map = get_connectors_status()
+    supported_order = ("macrel", "ampeppy", "pyampa", "toxinpred3", "hemopi2", "anticp2")
+
+    if selected_connectors is None:
+        active = [k for k in supported_order if status_map.get(k, {}).get("external_installed")]
+    else:
+        wanted = set(selected_connectors)
+        active = [
+            k for k in supported_order if k in wanted and status_map.get(k, {}).get("external_installed")
+        ]
+
+    seqs = [r.canonical_sequence.strip().upper() for r in records if r.canonical_sequence]
+    if not seqs or not active:
+        return {"executed_connectors": [], "updated_records": 0, "per_connector_hits": {}}
+
+    macrel_res = run_macrel_batch(seqs, use_cache=use_cache) if "macrel" in active else {}
+    ampeppy_res = run_ampeppy_batch(seqs, use_cache=use_cache) if "ampeppy" in active else {}
+    pyampa_res = run_pyampa_batch(seqs, use_cache=use_cache) if "pyampa" in active else {}
+    tox_res: Dict[str, float] = {}
+    if "toxinpred3" in active:
+        tox_res = run_toxinpred3_sidecar_batch(seqs, use_cache=use_cache) or run_toxinpred3_batch(seqs)
+    hemo_res = run_hemopi2_batch(seqs, use_cache=use_cache) if "hemopi2" in active else {}
+    anticp2_res = run_anticp2_batch(seqs) if "anticp2" in active else {}
+
+    per_hits: Dict[str, int] = {
+        k: len(m)
+        for k, m in (
+            ("macrel", macrel_res),
+            ("ampeppy", ampeppy_res),
+            ("pyampa", pyampa_res),
+            ("toxinpred3", tox_res),
+            ("hemopi2", hemo_res),
+            ("anticp2", anticp2_res),
+        )
+        if k in active
+    }
+
+    updated_count = 0
+    for rec in records:
+        key = (rec.canonical_sequence or "").strip().upper()
+        if not key:
+            continue
+        f = rec.functional
+        real_amp_vals: List[float] = []
+        changed = False
+
+        if key in macrel_res:
+            f.macrel_amp_prob = float(macrel_res[key]["amp_prob"])
+            f.connector_backends["macrel"] = "Modelo Oficial Local (Macrel 1.6.1 ONNX)"
+            real_amp_vals.append(f.macrel_amp_prob)
+            changed = True
+        if key in ampeppy_res:
+            f.ampeppy_prob = float(ampeppy_res[key])
+            f.connector_backends["ampeppy"] = "Modelo Oficial Local (amPEPpy 1.1.0 RF-CTD)"
+            real_amp_vals.append(f.ampeppy_prob)
+            changed = True
+        if key in pyampa_res:
+            pa = pyampa_res[key]
+            f.amp_probability = float(pa["amp_prob"])
+            f.cpp_probability = float(pa["cpp_prob"])
+            if pa.get("strain_activities"):
+                f.strain_activities = dict(pa["strain_activities"])
+            f.connector_backends["pyampa"] = "Modelo Oficial Local (PyAMPA 5-RF + 11 Cepas)"
+            real_amp_vals.append(f.amp_probability)
+            changed = True
+
+        if real_amp_vals:
+            f.amp_ensemble_prob = round(float(np.mean(real_amp_vals)), 3)
+            f.connector_backends["amp_suite"] = (
+                f"Modelos Publicados Locales ({len(real_amp_vals)} canales reales)"
+            )
+
+        tox_real = False
+        if key in tox_res:
+            f.toxicity_prob = float(tox_res[key])
+            f.connector_backends["toxinpred3"] = "Modelo Oficial Local (ToxinPred 3.0 Extra-Trees)"
+            tox_real = True
+            changed = True
+        elif key in pyampa_res:
+            f.toxicity_prob = float(pyampa_res[key]["tox_prob"])
+            f.connector_backends["toxinpred3"] = "Modelo Oficial Local (PyAMPA Tox RF)"
+            tox_real = True
+            changed = True
+
+        hemo_real = False
+        if key in hemo_res:
+            f.hemolysis_prob = float(hemo_res[key]["hemo_prob"])
+            f.hc50_um = round(float(np.clip(hemo_res[key]["hc50_um"], 1.0, 1000.0)), 2)
+            f.connector_backends["hemopi2"] = "Modelo Oficial Local (HemoPI 2.0 Clf + Reg HC50)"
+            hemo_real = True
+            changed = True
+        elif key in macrel_res and "hemopi2" not in active:
+            f.hemolysis_prob = float(macrel_res[key]["hemo_prob"])
+            changed = True
+
+        acp_real = False
+        if key in anticp2_res:
+            f.anticp2_prob = float(anticp2_res[key])
+            f.acp_ensemble_prob = round(
+                float(np.mean([f.anticp2_prob, f.mlacp2_prob, f.xdeep_acpep_prob, f.acp_bc_prob, f.ennaact_prob])),
+                3,
+            )
+            f.acp_score = round(float(np.clip(f.acp_ensemble_prob * 3.01, 0.15, 3.0)), 3)
+            f.connector_backends["acp_suite"] = "CLI AntiCP2 + Heurística QSAR Local (4 canales)"
+            acp_real = True
+            changed = True
+
+        if not changed:
+            continue
+
+        updated_count += 1
+        f.tox_hemo_sum = round(float(f.toxicity_prob + f.hemolysis_prob), 3)
+        f.selectivity_index = round(float(f.hc50_um / max(0.5, f.estimated_ic50_um)), 2)
+        des_val, _ = compute_derringer_suich_desirability(
+            acp_score=f.acp_score,
+            tox_hemo_sum=f.tox_hemo_sum,
+            hc50_um=f.hc50_um,
+            amp_prob=f.amp_ensemble_prob,
+            half_life_min=f.half_life_min,
+            weights=desirability_weights,
+            targeting_mode=mode,
+        )
+        f.desirability_score = round(float(des_val), 3)
+        des_cons = float(des_val) * (1.0 - 0.5 * float(f.anti_reward_hack_penalty))
+        f.conservative_desirability = round(
+            _apply_ad_penalties_to_conservative_desirability(des_cons, f.ad_status),
+            3,
+        )
+
+        amp_real = bool(real_amp_vals)
+        if (amp_real and tox_real and hemo_real) and (mode == "AMP_FOCUSED" or acp_real):
+            f.prediction_source = "Published_Local_Models_Batch"
+            f.is_heuristic_fallback = False
+        else:
+            f.prediction_source = "Hybrid_Published_Local_Plus_QSAR"
+            f.is_heuristic_fallback = True
+
+    apply_viability_filters_to_pool(
+        records,
+        filter_cfg=cfg,
+        desirability_weights=desirability_weights,
+    )
+    return {
+        "executed_connectors": active,
+        "updated_records": updated_count,
+        "per_connector_hits": per_hits,
+    }
 
 
 def apply_viability_filters_to_pool(

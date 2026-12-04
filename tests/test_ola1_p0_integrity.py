@@ -102,7 +102,10 @@ def test_h01_apply_viability_filters_preserves_ad_penalties_and_excludes_ood() -
     assert any("Dominio de Aplicabilidad" in r for r in rec_ood.functional.filter_reasons)
 
 
-def test_h02_check_external_tool_requires_real_cli_binary(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_h02_check_external_tool_requires_real_cli_binary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("src.external_predictors.PREDICTORS_ROOT", tmp_path / "missing_predictors")
     monkeypatch.setattr("src.functional_mod2.shutil.which", lambda _name: None)
     monkeypatch.setattr("src.functional_mod2.importlib.util.find_spec", lambda _mod: object())
 
