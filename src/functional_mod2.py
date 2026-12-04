@@ -1531,12 +1531,19 @@ def plot_viability_quadrants(
         sizes = np.where(is_sel, sizes + 8.0, sizes)
         line_colors = ["#F59E0B" if s else "#0F172A" for s in is_sel]
         line_widths = [3.5 if s else 1.4 for s in is_sel]
-        labels = [f"⭐ {n}" if s else n for n, s in zip(df["name"], is_sel)]
+        labels = [
+            f"⭐ {n}" if s else ("" if len(df) > 15 else n)
+            for n, s in zip(df["name"], is_sel)
+        ]
         opacities = [1.0 if s else 0.65 for s in is_sel]
     else:
         line_colors = "#0F172A"
         line_widths = 1.8
-        labels = df["name"]
+        if len(df) > 15:
+            top5_idx = set(df["desirability_score"].astype(float).nlargest(5).index.tolist())
+            labels = [n if idx in top5_idx else "" for idx, n in zip(df.index, df["name"])]
+        else:
+            labels = df["name"]
         opacities = 0.92
 
     fig.add_trace(
@@ -1545,6 +1552,7 @@ def plot_viability_quadrants(
             y=df["hc50_um"],
             mode="markers+text",
             text=labels,
+            hovertext=df["name"],
             textposition="top center",
             marker=dict(
                 size=sizes,
@@ -1570,7 +1578,7 @@ def plot_viability_quadrants(
                 ]
             ].values,
             hovertemplate=(
-                "<b>%{text}</b> (%{customdata[0]})<br>"
+                "<b>%{hovertext}</b> (%{customdata[0]})<br>"
                 + x_hover_line
                 + "HC50 Predicha: %{y:.1f} µM<br>"
                 "Tox + Hemo: %{marker.color:.2f}<br>"

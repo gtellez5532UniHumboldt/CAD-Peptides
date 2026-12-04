@@ -16,6 +16,7 @@ Implementa:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import re
@@ -349,7 +350,7 @@ def parse_modified_sequence_string(
     if fmt == "SMILES":
         chem_info.smiles = text
         chem_info.is_smiles_only = True
-        chem_info.modification_signature = f"SMILES:{abs(hash(text)) % 10**10}"
+        chem_info.modification_signature = f"SMILES:{hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}"
         if HAS_RDKIT and Chem is not None:
             mol = Chem.MolFromSmiles(text)
             if mol is None:
@@ -411,8 +412,7 @@ def parse_modified_sequence_string(
 
     canonical_chars: List[str] = []
     display_tokens: List[str] = []
-    for idx_0, tok in enumerate(raw_tokens):
-        pos_1 = idx_0 + 1
+    for tok in raw_tokens:
         # Buscar coincidencia exacta o case-insensitive en non_natural_monomers
         matched_nnaa = None
         for k_nnaa in nnaa_defs:
@@ -421,11 +421,13 @@ def parse_modified_sequence_string(
                 break
 
         if matched_nnaa is not None:
+            pos_1 = len(canonical_chars) + 1
             can_aa = nnaa_defs[matched_nnaa].get("canonical_aa", "A")
             canonical_chars.append(can_aa)
             display_tokens.append(f"[{matched_nnaa}]")
             chem_info.non_natural_positions[pos_1] = matched_nnaa
         elif len(tok) == 2 and tok[0].lower() == "d" and tok[1].upper() in STANDARD_AAS:
+            pos_1 = len(canonical_chars) + 1
             can_aa = tok[1].upper()
             d_key = f"d{can_aa}"
             canonical_chars.append(can_aa)
@@ -455,6 +457,7 @@ def parse_batch_input(
     generation: int = 0,
     origin_module: str = "Panel0_Ingest",
     monomer_dict: Optional[Dict[str, dict]] = None,
+    errors_out: Optional[List[str]] = None,
 ) -> List[PeptideRecord]:
     """
     Procesa texto con una o múltiples secuencias (FASTA multi-entrada o lista de líneas
@@ -504,9 +507,13 @@ def parse_batch_input(
             canonical_seq, chem_info = parse_modified_sequence_string(
                 raw_seq, input_format=input_format, monomer_dict=m_dict
             )
-        except ValueError:
+        except ValueError as exc:
+            if errors_out is not None:
+                errors_out.append(f"{name}: {exc}")
             continue
         if not canonical_seq and not chem_info.is_smiles_only:
+            if errors_out is not None:
+                errors_out.append(f"{name}: secuencia vacía o sin monómeros reconocidos ('{raw_seq[:30]}').")
             continue
         rec = PeptideRecord(
             id=f"pep_{uuid.uuid4().hex[:8]}",
@@ -527,6 +534,33 @@ def parse_batch_input(
         records.append(rec)
 
     return records
+
+
+def record_chemical_key(rec: PeptideRecord) -> Tuple[str, str]:
+    """Clave canónica deduplicable independiente de notación (FASTA / MOD_INLINE / BILN / SMILES)."""
+    if rec.chem_info.is_smiles_only:
+        return ("SMILES", rec.chem_info.modification_signature or rec.raw_sequence.strip())
+    can_seq = (rec.canonical_sequence or "").strip().upper()
+    mod_sig = (rec.chem_info.modification_signature or "CANONICAL").strip()
+    return (can_seq, mod_sig)
+
+
+def deduplicate_records_by_chemistry(
+    existing_pool: Sequence[PeptideRecord],
+    incoming: Sequence[PeptideRecord],
+) -> Tuple[List[PeptideRecord], int]:
+    """Filtra registros entrantes que ya existen químicamente en `existing_pool`."""
+    seen = {record_chemical_key(r) for r in existing_pool}
+    unique_new: List[PeptideRecord] = []
+    skipped = 0
+    for rec in incoming:
+        key = record_chemical_key(rec)
+        if key in seen:
+            skipped += 1
+            continue
+        seen.add(key)
+        unique_new.append(rec)
+    return unique_new, skipped
 
 
 def sliding_window_truncation(
@@ -850,6 +884,33 @@ def get_reference_control_records(
         records.append(rec)
 
     return records
+
+
+def record_chemical_key(rec: PeptideRecord) -> Tuple[str, str]:
+    """Clave canónica deduplicable independiente de notación (FASTA / MOD_INLINE / BILN / SMILES)."""
+    if rec.chem_info.is_smiles_only:
+        return ("SMILES", rec.chem_info.modification_signature or rec.raw_sequence.strip())
+    can_seq = (rec.canonical_sequence or "").strip().upper()
+    mod_sig = (rec.chem_info.modification_signature or "CANONICAL").strip()
+    return (can_seq, mod_sig)
+
+
+def deduplicate_records_by_chemistry(
+    existing_pool: Sequence[PeptideRecord],
+    incoming: Sequence[PeptideRecord],
+) -> Tuple[List[PeptideRecord], int]:
+    """Filtra registros entrantes que ya existen químicamente en `existing_pool`."""
+    seen = {record_chemical_key(r) for r in existing_pool}
+    unique_new: List[PeptideRecord] = []
+    skipped = 0
+    for rec in incoming:
+        key = record_chemical_key(rec)
+        if key in seen:
+            skipped += 1
+            continue
+        seen.add(key)
+        unique_new.append(rec)
+    return unique_new, skipped
 
 
 def verify_system_controls(

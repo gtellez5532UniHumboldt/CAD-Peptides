@@ -9,6 +9,7 @@ import streamlit as st
 
 from src.descriptors_mod1 import enrich_peptide_record
 from src.ingest_panel0 import (
+    deduplicate_records_by_chemistry,
     generate_seed_library,
     parse_batch_input,
     parse_modified_sequence_string,
@@ -36,42 +37,70 @@ with col_ing_left:
         ),
     )
 
+    p0_input_source = st.radio(
+        "Origen de entrada:",
+        options=["Pegar texto", "Subir archivo"],
+        horizontal=True,
+        key="p0_input_source",
+    )
+
     sample_input = (
         ">Demo_AMP_Orn_Amidated\n"
         "Ac-GIGK[Orn]FLHSAKKFGKAFVGEIMNS-NH2\n"
         ">Demo_AMP_dLys\n"
         "KLAKLAKKLAK[dK]AK-NH2"
     )
-    raw_input_text = st.text_area(
-        "Introduce una o más secuencias (o sube un archivo abajo):",
-        value=sample_input,
-        height=140,
-    )
-
-    uploaded_file = st.file_uploader(
-        "O cargar archivo (.fasta, .fa, .txt, .csv):",
-        type=["fasta", "fa", "txt", "csv"],
-    )
+    raw_input_text = ""
+    uploaded_file = None
+    if p0_input_source == "Pegar texto":
+        raw_input_text = st.text_area(
+            "Introduce una o más secuencias:",
+            value=sample_input,
+            height=140,
+            key="p0_raw_text_area",
+        )
+    else:
+        uploaded_file = st.file_uploader(
+            "Cargar archivo (.fasta, .fa, .txt, .csv):",
+            type=["fasta", "fa", "txt", "csv"],
+            key="p0_file_uploader",
+        )
 
     if st.button("➕ Procesar e Incorporar al Peptide Pool", type="primary"):
-        content_to_parse = raw_input_text
-        if uploaded_file is not None:
-            content_to_parse = uploaded_file.read().decode("utf-8", errors="ignore")
+        if p0_input_source == "Subir archivo":
+            if uploaded_file is None:
+                st.warning("Sube primero un archivo `.fasta`, `.txt` o `.csv`.")
+                content_to_parse = ""
+            else:
+                content_to_parse = uploaded_file.read().decode("utf-8", errors="ignore")
+        else:
+            content_to_parse = raw_input_text
 
+        parse_errors: list[str] = []
         new_records = parse_batch_input(
             content_to_parse,
             input_format=fmt_choice,
             generation=0,
             origin_module="Panel0_Ingest",
             monomer_dict=monomer_dict,
+            errors_out=parse_errors,
         )
+        for err_msg in parse_errors[:5]:
+            st.warning(f"⚠️ Error de formato: {err_msg}")
         if new_records:
-            st.session_state["peptide_pool"].extend(new_records)
-            ensure_generation_active(0)
-            invalidate_derived_caches(keep_3d_ids=[r.id for r in st.session_state["peptide_pool"]])
-            st.success(f"Se incorporaron {len(new_records)} secuencias al Peptide Pool activo.")
-            st.rerun()
-        else:
+            unique_recs, n_dups = deduplicate_records_by_chemistry(
+                st.session_state["peptide_pool"], new_records
+            )
+            if unique_recs:
+                st.session_state["peptide_pool"].extend(unique_recs)
+                ensure_generation_active(0)
+                invalidate_derived_caches(keep_3d_ids=[r.id for r in st.session_state["peptide_pool"]])
+                dup_note = f" ({n_dups} duplicadas omitidas)" if n_dups else ""
+                st.success(f"Se incorporaron {len(unique_recs)} secuencias nuevas al Peptide Pool activo{dup_note}.")
+                st.rerun()
+            else:
+                st.info(f"Todas las secuencias ({n_dups}) ya existían químicamente en el Peptide Pool.")
+        elif content_to_parse.strip():
             st.warning("No se encontraron secuencias válidas para incorporar.")
 
 with col_ing_right:
@@ -136,9 +165,33 @@ if filtered_pool:
     with col_tr3:
         top_k_trunc = st.slider("Mostrar mejores N subsecuencias:", min_value=3, max_value=25, value=8)
 
+    with st.expander("⚙️ Opciones avanzadas de truncamiento (rango personalizado y motivos ancla)", expanded=False):
+        c_ta1, c_ta2, c_ta3 = st.columns([0.8, 0.8, 1.4])
+        with c_ta1:
+            use_custom_len = st.checkbox("Rango de longitud personalizado", value=False, key="p0_trunc_custom_chk")
+            custom_min_l = int(
+                st.number_input("Long. mín. (aa):", min_value=8, max_value=40, value=18, disabled=not use_custom_len, key="p0_trunc_min_l")
+            )
+        with c_ta2:
+            custom_max_l = int(
+                st.number_input("Long. máx. (aa):", min_value=8, max_value=50, value=24, disabled=not use_custom_len, key="p0_trunc_max_l")
+            )
+        with c_ta3:
+            anchor_motifs_raw = st.text_input(
+                "Motivos ancla opcionales (separados por coma, ej. GFL, KAVK):",
+                value="",
+                key="p0_trunc_anchors",
+            )
+    eff_min_l = custom_min_l if use_custom_len else None
+    eff_max_l = max(custom_min_l, custom_max_l) if use_custom_len else None
+    eff_anchors = [m.strip() for m in anchor_motifs_raw.split(",") if m.strip()] if anchor_motifs_raw.strip() else None
+
     trunc_candidates = sliding_window_truncation(
         selected_trunc_rec,
         mechanism_mode=trunc_mode,
+        custom_min_len=eff_min_l,
+        custom_max_len=eff_max_l,
+        anchor_motifs=eff_anchors,
         monomer_dict=monomer_dict,
     )
 
@@ -170,7 +223,7 @@ if filtered_pool:
             ],
         )
         if st.button("✂️ Incorporar Subsecuencias Seleccionadas al Pool") and selected_subseqs:
-            added_count = 0
+            pending_trunc: list[PeptideRecord] = []
             for label_str in selected_subseqs:
                 idx_cand = [
                     f"[{c.start_pos}..{c.end_pos}] ({c.length} aa): {c.subsequence} (Score={c.membrane_matching_score:.3f})"
@@ -194,12 +247,19 @@ if filtered_pool:
                     notes=cand.rationale,
                 )
                 enrich_peptide_record(new_rec, monomer_dict=monomer_dict, filter_cfg=st.session_state["filter_config"])
-                st.session_state["peptide_pool"].append(new_rec)
-                added_count += 1
-            ensure_generation_active(selected_trunc_rec.generation + 1)
-            invalidate_derived_caches(keep_3d_ids=[r.id for r in st.session_state["peptide_pool"]])
-            st.success(f"Se añadieron {added_count} subsecuencias truncadas al Peptide Pool.")
-            st.rerun()
+                pending_trunc.append(new_rec)
+            unique_trunc, n_dups_t = deduplicate_records_by_chemistry(
+                st.session_state["peptide_pool"], pending_trunc
+            )
+            if unique_trunc:
+                st.session_state["peptide_pool"].extend(unique_trunc)
+                ensure_generation_active(selected_trunc_rec.generation + 1)
+                invalidate_derived_caches(keep_3d_ids=[r.id for r in st.session_state["peptide_pool"]])
+                dup_note_t = f" ({n_dups_t} duplicadas omitidas)" if n_dups_t else ""
+                st.success(f"Se añadieron {len(unique_trunc)} subsecuencias truncadas al Peptide Pool{dup_note_t}.")
+                st.rerun()
+            else:
+                st.info("Las subsecuencias seleccionadas ya existían en el Peptide Pool.")
     else:
         st.info(
             f"La secuencia seleccionada ({selected_trunc_rec.descriptors.length} aa) es más corta "
@@ -248,19 +308,29 @@ if filtered_pool:
     locked_seed_indices = [int(lbl.split()[1]) for lbl in locked_seed_labels]
 
     if st.button("🌱 Generar y Añadir Biblioteca Semilla al Pool"):
+        seed_nonce = int(st.session_state.get("p0_seed_nonce", 0))
         seed_variants = generate_seed_library(
             seed_parent,
             max_mutations=max_mut_seed,
             n_variants=n_seed_vars,
             locked_positions=locked_seed_indices,
+            random_seed=42 + seed_nonce,
             monomer_dict=monomer_dict,
         )
+        st.session_state["p0_seed_nonce"] = seed_nonce + 1
         if seed_variants:
-            st.session_state["peptide_pool"].extend(seed_variants)
-            ensure_generation_active(seed_parent.generation + 1)
-            invalidate_derived_caches(keep_3d_ids=[r.id for r in st.session_state["peptide_pool"]])
-            st.success(
-                f"Se generaron {len(seed_variants)} variantes semilla (Gen_{seed_parent.generation + 1}) "
-                "y se enviaron al Peptide Pool."
+            unique_seeds, n_dups_s = deduplicate_records_by_chemistry(
+                st.session_state["peptide_pool"], seed_variants
             )
-            st.rerun()
+            if unique_seeds:
+                st.session_state["peptide_pool"].extend(unique_seeds)
+                ensure_generation_active(seed_parent.generation + 1)
+                invalidate_derived_caches(keep_3d_ids=[r.id for r in st.session_state["peptide_pool"]])
+                dup_note_s = f" ({n_dups_s} duplicadas omitidas)" if n_dups_s else ""
+                st.success(
+                    f"Se generaron {len(unique_seeds)} variantes semilla (Gen_{seed_parent.generation + 1}) "
+                    f"y se enviaron al Peptide Pool{dup_note_s}."
+                )
+                st.rerun()
+            else:
+                st.info("Todas las variantes generadas ya existían en el Peptide Pool.")

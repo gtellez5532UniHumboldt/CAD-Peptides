@@ -2406,17 +2406,20 @@ def reinject_mutants_into_pool(
 ) -> int:
     """
     Reinyecta los mutantes seleccionados hacia `st.session_state["peptide_pool"]`
-    como nueva generación (`Gen_N+1`), verificando que tengan trazabilidad completa
-    (`id`, `parent_id`, `generation`, `origin_module`) y evitando duplicados exactos.
+    como nueva generación (`Gen_N+1`), verificando trazabilidad completa y
+    evitando duplicados equivalentes por `(canonical_sequence, modification_signature)`.
     """
-    existing_seqs = {r.raw_sequence for r in peptide_pool}
+    from src.ingest_panel0 import record_chemical_key
+
+    existing_keys = {record_chemical_key(r) for r in peptide_pool}
     added = 0
     for cand in selected_candidates:
         rec = cand.record
-        if rec.raw_sequence in existing_seqs:
+        c_key = record_chemical_key(rec)
+        if c_key in existing_keys:
             continue
         peptide_pool.append(rec)
-        existing_seqs.add(rec.raw_sequence)
+        existing_keys.add(c_key)
         added += 1
     return added
 

@@ -1202,12 +1202,20 @@ def plot_chemical_space_2d(
         sizes = np.where(is_sel, sizes + 9.0, sizes)
         line_colors = ["#F59E0B" if s else "#1E293B" for s in is_sel]
         line_widths = [3.5 if s else 1.2 for s in is_sel]
-        labels = [f"⭐ {n}" if s else n for n, s in zip(df["name"], is_sel)]
+        labels = [
+            f"⭐ {n}" if s else ("" if len(df) > 15 else n)
+            for n, s in zip(df["name"], is_sel)
+        ]
         opacities = [1.0 if s else 0.65 for s in is_sel]
     else:
         line_colors = "#1E293B"
         line_widths = 1.5
-        labels = df["name"]
+        if len(df) > 15:
+            rank_col = "desirability_score" if "desirability_score" in df else "hc50_um"
+            top5_idx = set(df[rank_col].astype(float).nlargest(5).index.tolist()) if rank_col in df else set()
+            labels = [n if idx in top5_idx else "" for idx, n in zip(df.index, df["name"])]
+        else:
+            labels = df["name"]
         opacities = 0.92
 
     fig.add_trace(
@@ -1216,6 +1224,7 @@ def plot_chemical_space_2d(
             y=df[y_col],
             mode="markers+text",
             text=labels,
+            hovertext=df["name"],
             textposition="top center",
             marker=dict(
                 size=sizes,
@@ -1241,7 +1250,7 @@ def plot_chemical_space_2d(
                 ]
             ].values,
             hovertemplate=(
-                "<b>%{text}</b><br>"
+                "<b>%{hovertext}</b><br>"
                 f"{x_label}: %{{x:.2f}}<br>"
                 f"{y_label}: %{{y:.2f}}<br>"
                 f"{c_label}: %{{customdata[8]:.2f}}<br>"

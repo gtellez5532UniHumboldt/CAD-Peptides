@@ -1112,6 +1112,8 @@ def build_offline_panel_html_pages(
             if HAS_PY3DMOL:
                 dmol_html = build_3dmol_viewer_html(rep, color_scheme="hydrophobicity", width=560, height=440)
                 p5_parts.append(
+                    '<div class="note-box">Nota: El visor py3Dmol carga 3Dmol-min.js desde CDN externo (requiere internet); '
+                    "el visor Plotly 3D adjunto funciona 100% offline.</div>"
                     f'<div class="two-col"><div class="viewer3d-wrap">{dmol_html}</div>{p3d_div}</div>'
                 )
             else:

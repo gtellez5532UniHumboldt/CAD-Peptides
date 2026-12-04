@@ -300,10 +300,67 @@ else:
             "filter_reasons",
             "advisor_suggestion",
         ]
+        m2_view_presets = {
+            "Decisional": [
+                "name",
+                "viability_status",
+                "prediction_source",
+                "ad_status",
+                "desirability_score",
+                "conservative_desirability",
+                "selectivity_index",
+                "acp_score",
+                "amp_ensemble_prob",
+                "hc50_um",
+                "tox_hemo_sum",
+                "half_life_min",
+                "advisor_suggestion",
+            ],
+            "Conformal + AD": [
+                "name",
+                "viability_status",
+                "ad_status",
+                "ad_distance",
+                "desirability_score",
+                "conservative_desirability",
+                "acp_score",
+                "acp_ci_low",
+                "acp_ci_high",
+                "hc50_um",
+                "hc50_ci_low",
+                "hc50_ci_high",
+                "filter_reasons",
+            ],
+            "5x ACP + 5x AMP": [
+                "name",
+                "acp_ensemble_prob",
+                "anticp2_prob",
+                "mlacp2_prob",
+                "xdeep_acpep_prob",
+                "acp_bc_prob",
+                "ennaact_prob",
+                "amp_ensemble_prob",
+                "amp_probability",
+                "macrel_amp_prob",
+                "ampeppy_prob",
+                "campr4_prob",
+                "dbaasp_pga_prob",
+                "cpp_probability",
+            ],
+            f"Completa ({len(m2_cols)} cols)": m2_cols,
+        }
+        m2_table_view = st.radio(
+            "Vista de tabla:",
+            options=list(m2_view_presets.keys()),
+            index=0,
+            horizontal=True,
+            key="m2_table_view",
+        )
+        m2_display_cols = [c for c in m2_view_presets[m2_table_view] if c in df_m2.columns]
         with st.container():
             render_selectable_dataframe(
                 df_full=df_m2,
-                display_cols=m2_cols,
+                display_cols=m2_display_cols,
                 widget_key="tbl_m2_functional",
                 id_col="id",
             )

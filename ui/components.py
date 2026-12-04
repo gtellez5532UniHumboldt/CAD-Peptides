@@ -99,11 +99,77 @@ def style_numeric_dataframe(
     return styler.format(format_map, na_rep="-")
 
 
+def build_default_column_config(cols: Sequence[str]) -> Dict[str, Any]:
+    """Configura columnas humanas, pines y barras de progreso para tablas Streamlit."""
+    cfg: Dict[str, Any] = {}
+    if "Sel" in cols:
+        cfg["Sel"] = st.column_config.TextColumn("Sel", width="small", pinned=True)
+    if "name" in cols:
+        cfg["name"] = st.column_config.TextColumn("Péptido", width="medium", pinned=True)
+
+    text_labels = {
+        "generation": "Gen.",
+        "viability_status": "Estado M2",
+        "prediction_source": "Fuente Pred.",
+        "ad_status": "Dominio AD",
+        "merci_acp_motifs": "Motivos MERCI",
+        "filter_reasons": "Diagnóstico Filtros",
+        "advisor_suggestion": "Siguiente Acción",
+        "raw_sequence": "Secuencia",
+        "structure_3d_backend": "Motor 3D",
+    }
+    for col, lbl in text_labels.items():
+        if col in cols:
+            cfg[col] = st.column_config.TextColumn(lbl)
+
+    progress_01 = {
+        "desirability_score": ("Deseabilidad D", "%.3f"),
+        "conservative_desirability": ("D Conservadora (90%)", "%.3f"),
+        "developability_score": ("Desarrollabilidad", "%.2f"),
+        "solubility_score": ("Solubilidad", "%.2f"),
+    }
+    for col, (lbl, fmt) in progress_01.items():
+        if col in cols:
+            cfg[col] = st.column_config.ProgressColumn(lbl, min_value=0.0, max_value=1.0, format=fmt)
+
+    if "proteolysis_protection_pct" in cols:
+        cfg["proteolysis_protection_pct"] = st.column_config.ProgressColumn(
+            "Prot. Proteólisis (%)", min_value=0.0, max_value=100.0, format="%.1f%%"
+        )
+
+    num_labels = {
+        "length": "Long. (aa)",
+        "mw": "MW (Da)",
+        "net_charge_ph7_4": "Carga 7.4",
+        "net_charge_ph7_0": "Carga 7.0",
+        "net_charge_ph6_4": "Carga 6.4",
+        "delta_charge_tumor_blood": "ΔZ (6.4-7.4)",
+        "mu_h": "μH (11aa)",
+        "mu_h_global": "μH Global",
+        "hydrophobic_ratio": "Razón Hidrof.",
+        "aliphatic_index": "Índ. Alifático",
+        "boman_index": "Índ. Boman",
+        "acp_score": "Score ACP (0-3)",
+        "amp_ensemble_prob": "Consenso AMP",
+        "hc50_um": "HC50 (µM)",
+        "tox_hemo_sum": "Tox+Hemo",
+        "selectivity_index": "SI (HC50/IC50)",
+        "half_life_min": "t1/2 (min)",
+        "hydrophobic_moment_3d": "3D-HM",
+        "helix_content_3d_pct": "Hélice 3D (%)",
+    }
+    for col, lbl in num_labels.items():
+        if col in cols:
+            cfg[col] = st.column_config.NumberColumn(lbl)
+    return cfg
+
+
 def render_selectable_dataframe(
     df_full: pd.DataFrame,
     display_cols: Sequence[str],
     widget_key: str,
     id_col: str = "id",
+    column_config: Optional[Dict[str, Any]] = None,
 ) -> None:
     """
     Renderiza una tabla interactiva sincronizada con `st.session_state['selected_peptide_ids']`.
@@ -119,10 +185,12 @@ def render_selectable_dataframe(
             ["⭐" if str(pid) in sel_set else "" for pid in df_full[id_col].tolist()],
         )
 
+    eff_col_cfg = column_config if column_config is not None else build_default_column_config(df_view.columns.tolist())
     event = st.dataframe(
         style_numeric_dataframe(df_view, highlight_col="Sel"),
         width="stretch",
         key=widget_key,
+        column_config=eff_col_cfg,
         on_select="rerun",
         selection_mode="multi-row",
     )
@@ -214,21 +282,21 @@ def render_campaign_header(
             mu_t = hdr_target.get("mu_h")
             if q_t is not None and mu_t is not None:
                 target_badge_html = (
-                    f'<div style="font-size:0.71rem; color:#FBBF24;">'
+                    f'<div style="font-size:0.71rem; color:#B45309; font-weight:600;">'
                     f"🎯 Diana (X*,Y*): Q={float(q_t):+.2f} | μH={float(mu_t):.2f}"
                     f"</div>"
                 )
         st.markdown(
             f"""
             <div style="text-align:right; padding:0.45rem 0.85rem; border-radius:0.6rem;
-                        border:1px solid rgba(56,189,248,0.45); background:rgba(15,23,42,0.75);">
-                <div style="font-size:0.72rem; color:#94A3B8; letter-spacing:0.04em; text-transform:uppercase;">
+                        border:1px solid #BAE6FD; background:#F8FAFC;">
+                <div style="font-size:0.72rem; color:#475569; letter-spacing:0.04em; text-transform:uppercase;">
                     Proyecto / Sesión Activa
                 </div>
-                <div style="font-size:1.0rem; font-weight:700; color:#38BDF8;">
+                <div style="font-size:1.0rem; font-weight:700; color:#0369A1;">
                     📁 {proj_display}
                 </div>
-                <div style="font-size:0.74rem; color:#CBD5E1;">
+                <div style="font-size:0.74rem; color:#334155;">
                     Pool activo: {len(filtered_pool)} / {len(peptide_pool)} | Plan: {targeting_mode}
                 </div>
                 {target_badge_html}

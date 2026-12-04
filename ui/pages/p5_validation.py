@@ -343,7 +343,12 @@ with subtab_al:
     )
     col_wl1, col_wl2 = st.columns([1.45, 1.0])
     with col_wl1:
-        up_wl_csv = st.file_uploader("Subir CSV de resultados experimentales *wet-lab*:", type=["csv", "tsv"], key="p5_wl_uploader")
+        wl_input_source = st.radio(
+            "Origen de datos Wet-Lab:",
+            options=["Pegar CSV", "Subir archivo"],
+            horizontal=True,
+            key="p5_wl_input_source",
+        )
         wl_sample = (
             "batch_id,name,raw_sequence,assay_type,target_name,value,unit,notes\n"
             "DBTL-R1,C1,GFLKAIKHVGKAVGKAALKAVKK,MIC,E. coli ATCC 25922,4.0,uM,Microdilucion MH\n"
@@ -353,12 +358,17 @@ with subtab_al:
             "DBTL-R1,C1,GFLKAIKHVGKAVGKAALKAVKK,CC50_HEALTHY,PBMCs,>128,uM,Donante sano MTT\n"
             "DBTL-R1,C1,GFLKAIKHVGKAVGKAALKAVKK,HC50,hRBC,148.0,uM,Eritrocitos 1%"
         )
-        wl_text_input = st.text_area(
-            "O pega aquí el CSV de ensayos experimentales (multi-blanco o resumen):",
-            value=wl_sample,
-            height=165,
-            key="p5_wl_text",
-        )
+        up_wl_csv = None
+        wl_text_input = ""
+        if wl_input_source == "Subir archivo":
+            up_wl_csv = st.file_uploader("Subir CSV de resultados experimentales *wet-lab*:", type=["csv", "tsv"], key="p5_wl_uploader")
+        else:
+            wl_text_input = st.text_area(
+                "Pega aquí el CSV de ensayos experimentales (multi-blanco o resumen):",
+                value=wl_sample,
+                height=165,
+                key="p5_wl_text",
+            )
     with col_wl2:
         wl_default_batch = st.text_input("Etiqueta de lote por defecto:", value="DBTL-R1", key="p5_wl_batch")
         wl_retrain_flag = st.checkbox(
@@ -367,8 +377,15 @@ with subtab_al:
             key="p5_wl_retrain",
         )
         if st.button("📥 Ingestar Ensayos Wet-Lab en Bóveda", type="primary", width="stretch", key="btn_ingest_wl"):
-            raw_csv = up_wl_csv.read().decode("utf-8", errors="replace") if up_wl_csv is not None else wl_text_input
-            parsed_wl, wl_warns = parse_wetlab_assay_csv(raw_csv, default_batch_id=wl_default_batch)
+            if wl_input_source == "Subir archivo":
+                if up_wl_csv is None:
+                    st.error("Sube primero un archivo `.csv` o `.tsv` de ensayos Wet-Lab.")
+                    raw_csv = ""
+                else:
+                    raw_csv = up_wl_csv.read().decode("utf-8", errors="replace")
+            else:
+                raw_csv = wl_text_input
+            parsed_wl, wl_warns = parse_wetlab_assay_csv(raw_csv, default_batch_id=wl_default_batch) if raw_csv.strip() else ([], [])
             for wm in wl_warns[:5]:
                 st.warning(wm)
             if parsed_wl:

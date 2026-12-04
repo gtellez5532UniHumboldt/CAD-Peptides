@@ -42,6 +42,11 @@ def _render_m1_3d_surfaces_fragment(
     ]
 
     if render_3d_surfaces:
+        if len(filtered_pool) < 6:
+            st.warning(
+                "⚠️ **Pool pequeño (< 6 péptidos):** la superficie 3D está dominada por interpolación "
+                "sintética IDW (36 puntos de soporte); interpretar únicamente como tendencia exploratoria."
+            )
         for row_idx in range(2):
             surf_cols = st.columns(2)
             for col_idx in range(2):
@@ -197,16 +202,91 @@ else:
     ]
     available_m1_cols = [c for c in all_m1_table_cols if c in df_master.columns]
 
+    m1_view_presets = {
+        "Resumen Biofísico": [
+            "name",
+            "generation",
+            "length",
+            "mw",
+            "net_charge_ph7_4",
+            "pi",
+            "mu_h",
+            "hydrophobic_ratio",
+            "aliphatic_index",
+            "boman_index",
+            "helix_propensity_pct",
+            "developability_score",
+            "viability_status",
+        ],
+        "Hélice y Carga": [
+            "name",
+            "generation",
+            "length",
+            "net_charge_ph7_4",
+            "net_charge_ph7_0",
+            "net_charge_ph6_4",
+            "delta_charge_tumor_blood",
+            "charge_density",
+            "mu_h",
+            "mu_h_global",
+            "phi_apolar_deg",
+            "phi_polar_deg",
+            "helix_propensity_pct",
+            "hydrophobic_moment_3d",
+            "helix_content_3d_pct",
+        ],
+        "Desarrollabilidad": [
+            "name",
+            "generation",
+            "developability_score",
+            "trypsin_sites",
+            "proteolysis_protection_pct",
+            "aggregation_score",
+            "max_aggregation_window",
+            "solubility_score",
+            "spps_difficulty_score",
+            "instability_index",
+            "half_life_min",
+        ],
+        f"Completa ({len(available_m1_cols)} cols)": available_m1_cols,
+    }
+    m1_table_view = st.radio(
+        "Vista de tabla:",
+        options=list(m1_view_presets.keys()),
+        index=0,
+        horizontal=True,
+        key="m1_table_view",
+    )
+    m1_display_cols = [c for c in m1_view_presets[m1_table_view] if c in df_master.columns]
+
     with st.container():
         st.caption(
             "💡 Selecciona una o más filas en la tabla (o puntos en las gráficas) para resaltarlas en toda la aplicación."
         )
         render_selectable_dataframe(
             df_full=df_master,
-            display_cols=available_m1_cols,
+            display_cols=m1_display_cols,
             widget_key="tbl_m1_master",
             id_col="id",
         )
+
+    with st.expander("🧬 Linaje de Generaciones (Padre → Hijo)", expanded=False):
+        by_id_lin = {r.id: r for r in st.session_state.get("peptide_pool", [])}
+        lineage_rows = []
+        for r in filtered_pool:
+            p_rec = by_id_lin.get(r.parent_id) if r.parent_id else None
+            lineage_rows.append(
+                {
+                    "Péptido": r.name,
+                    "Generación": f"Gen_{r.generation}",
+                    "Padre": p_rec.name if p_rec else "Semilla raíz",
+                    "Módulo Origen": r.origin_module,
+                    "ΔCarga (7.4)": round(r.descriptors.net_charge_ph7_4 - p_rec.descriptors.net_charge_ph7_4, 2) if p_rec else 0.0,
+                    "ΔμH": round(r.helical.mu_h - p_rec.helical.mu_h, 3) if p_rec else 0.0,
+                    "ΔHC50 (µM)": round(r.functional.hc50_um - p_rec.functional.hc50_um, 1) if p_rec else 0.0,
+                }
+            )
+        st.dataframe(style_numeric_dataframe(pd.DataFrame(lineage_rows)), width="stretch", hide_index=True)
 
     st.divider()
 
