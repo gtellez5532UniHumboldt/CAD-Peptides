@@ -42,6 +42,7 @@ from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import StandardScaler
 
 from src.acp_benchmarks import load_acp_benchmark_dataframes
+from src.constants import AA_TO_IDX, CLEAN_AA_SET
 from src.database_mod3 import PeptideVaultDB, compute_pairwise_identity_pct
 from src.descriptors_mod1 import compute_descriptors, compute_helical_vector
 from src.embeddings_plm import (
@@ -95,7 +96,7 @@ CURATED_NEGATIVE_CONTROLS: List[Dict[str, Any]] = [
 ]
 
 
-_AA_CLUSTER_INDEX = {aa: idx for idx, aa in enumerate("ACDEFGHIKLMNPQRSTVWY")}
+_AA_CLUSTER_INDEX = AA_TO_IDX
 
 
 def _seq_aa_counts_vec(seq: str) -> np.ndarray:
@@ -356,78 +357,64 @@ class ConformalPLMPredictorSuite:
     def _build_ad_space(self, esm_mat: np.ndarray, morgan_mat: np.ndarray) -> np.ndarray:
         return _normalize_rows(np.hstack([esm_mat, 0.35 * morgan_mat]).astype(np.float32))
 
-    def fit_from_dataframe(
+    @staticmethod
+    def _opt_int(val: Any) -> Optional[int]:
+        if val is None or pd.isna(val):
+            return None
+        return int(float(val))
+
+    @staticmethod
+    def _opt_float(val: Any) -> Optional[float]:
+        if val is None or pd.isna(val):
+            return None
+        fv = float(val)
+        return fv if fv > 0 else None
+
+    def _build_training_rows(
         self,
         db_df: pd.DataFrame,
-        engine: Optional[PLMEmbeddingEngine] = None,
-        include_curated_negatives: bool = True,
-        extra_acp_df: Optional[pd.DataFrame] = None,
-        holdout_acp_df: Optional[pd.DataFrame] = None,
-    ) -> Dict[str, Any]:
-        """
-        Entrena y calibra la suite completa sobre `db_df` (y opcionalmente benchmarks
-        curados ACP `extra_acp_df`) con enmascaramiento por cabeza (sin envenenar cabezas
-        no etiquetadas), partición estricta por clústeres <= 40% identidad y evaluación
-        opcional sobre un conjunto externo independiente (`holdout_acp_df`).
-        """
-        eng = engine or get_default_plm_engine()
-        m_dict = load_monomer_dictionary()
-
-        def _opt_int(val: Any) -> Optional[int]:
-            if val is None or pd.isna(val):
-                return None
-            return int(float(val))
-
-        def _opt_float(val: Any) -> Optional[float]:
-            if val is None or pd.isna(val):
-                return None
-            fv = float(val)
-            return fv if fv > 0 else None
-
+        include_curated_negatives: bool,
+        extra_acp_df: Optional[pd.DataFrame],
+    ) -> Tuple[List[Dict[str, Any]], set[str], int]:
+        """Construye y balancea filas de entrenamiento enmascaradas sin fuga de benchmark."""
         real_hc50_count = (
             int(db_df["reported_hc50_um"].notna().sum())
             if (not db_df.empty and "reported_hc50_um" in db_df.columns)
             else 0
         )
         strict_vault_masking = real_hc50_count >= 25
-        std_aas = set("ACDEFGHIKLMNPQRSTVWY")
 
         rows_quant: List[Dict[str, Any]] = []
         rows_fasta_only: List[Dict[str, Any]] = []
         seen_seqs: set[str] = set()
+
         for _, r in db_df.iterrows():
             seq = str(r.get("sequence", "")).strip().upper()
-            if len(seq) < 5 or len(seq) > 60 or not set(seq).issubset(std_aas) or seq in seen_seqs:
+            if len(seq) < 5 or len(seq) > 60 or not set(seq).issubset(CLEAN_AA_SET) or seq in seen_seqs:
                 continue
             seen_seqs.add(seq)
             cat = str(r.get("activity_category", "AMP"))
             src_db = str(r.get("source_db", ""))
-            hc50_val = _opt_float(r.get("reported_hc50_um"))
-            ic50_val = _opt_float(r.get("reported_ic50_um"))
-            mic_val = _opt_float(r.get("reported_mic_um"))
+            hc50_val = self._opt_float(r.get("reported_hc50_um"))
+            ic50_val = self._opt_float(r.get("reported_ic50_um"))
+            mic_val = self._opt_float(r.get("reported_mic_um"))
 
             if strict_vault_masking:
-                if cat in ("Dual AMP+ACP", "ACP") or (ic50_val is not None and ic50_val <= 18.0):
-                    is_acp: Optional[int] = 1
-                elif src_db in ("APD3", "DRAMP") and ic50_val is None and cat == "AMP":
-                    is_acp = None
-                else:
-                    is_acp = 0
-
-                if cat in ("Dual AMP+ACP", "AMP") or (mic_val is not None and mic_val <= 16.0):
-                    is_amp: Optional[int] = 1
-                elif src_db == "CancerPPD" and mic_val is None and cat == "ACP":
-                    is_amp = None
-                else:
-                    is_amp = 0
-
-                if cat == "Hemolytic/Toxic" or (hc50_val is not None and hc50_val < 65.0):
-                    is_tox: Optional[int] = 1
-                elif hc50_val is not None:
-                    is_tox = 0
-                else:
-                    is_tox = None
-
+                is_acp: Optional[int] = (
+                    1
+                    if (cat in ("Dual AMP+ACP", "ACP") or (ic50_val is not None and ic50_val <= 18.0))
+                    else (None if (src_db in ("APD3", "DRAMP") and ic50_val is None and cat == "AMP") else 0)
+                )
+                is_amp: Optional[int] = (
+                    1
+                    if (cat in ("Dual AMP+ACP", "AMP") or (mic_val is not None and mic_val <= 16.0))
+                    else (None if (src_db == "CancerPPD" and mic_val is None and cat == "ACP") else 0)
+                )
+                is_tox: Optional[int] = (
+                    1
+                    if (cat == "Hemolytic/Toxic" or (hc50_val is not None and hc50_val < 65.0))
+                    else (0 if hc50_val is not None else None)
+                )
                 eff_hc50: Optional[float] = (
                     hc50_val if hc50_val is not None else (25.0 if cat == "Hemolytic/Toxic" else None)
                 )
@@ -449,7 +436,6 @@ class ConformalPLMPredictorSuite:
             else:
                 rows_fasta_only.append(entry)
 
-        # Limitar filas sin datos cuantitativos para mantener el reentrenamiento veloz (< 2 min)
         rows: List[Dict[str, Any]] = list(rows_quant)
         if include_curated_negatives:
             for neg in CURATED_NEGATIVE_CONTROLS:
@@ -471,16 +457,16 @@ class ConformalPLMPredictorSuite:
             bench_rows: List[Dict[str, Any]] = []
             for _, r in extra_acp_df.iterrows():
                 seq = str(r.get("sequence", "")).strip().upper()
-                if len(seq) < 5 or len(seq) > 60 or not set(seq).issubset(std_aas) or seq in seen_seqs:
+                if len(seq) < 5 or len(seq) > 60 or not set(seq).issubset(CLEAN_AA_SET) or seq in seen_seqs:
                     continue
                 seen_seqs.add(seq)
                 bench_rows.append(
                     {
                         "sequence": seq,
-                        "is_acp": _opt_int(r.get("is_acp")),
-                        "is_amp": _opt_int(r.get("is_amp")),
-                        "is_tox": _opt_int(r.get("is_tox")),
-                        "hc50_um": _opt_float(r.get("hc50_um")),
+                        "is_acp": self._opt_int(r.get("is_acp")),
+                        "is_amp": self._opt_int(r.get("is_amp")),
+                        "is_tox": self._opt_int(r.get("is_tox")),
+                        "hc50_um": self._opt_float(r.get("hc50_um")),
                     }
                 )
             rem_bench = max(0, 5800 - len(rows))
@@ -493,47 +479,45 @@ class ConformalPLMPredictorSuite:
             rows.extend(bench_rows)
             n_benchmark_added = len(bench_rows)
 
-        if len(rows) < 12:
-            raise ValueError(f"Insuficientes secuencias ({len(rows)}) para entrenar y calibrar la suite PLM.")
+        return rows, seen_seqs, n_benchmark_added
 
-        seqs = [r["sequence"] for r in rows]
-        smiles_list = [build_peptide_smiles(s, monomer_dict=m_dict) for s in seqs]
-
-        # 1. Extraer embeddings ESM-2 + Morgan RDKit + Biofísica 12d
-        esm_mat, emb_backend = eng.embed_sequences(seqs)
-        morgan_mat = np.vstack([compute_rdkit_morgan_fingerprint(sm) for sm in smiles_list]).astype(np.float32)
-        phys_mat = np.vstack(
-            [
-                build_physchem_feature_vector(
-                    compute_descriptors(s, monomer_dict=m_dict),
-                    compute_helical_vector(s, monomer_dict=m_dict),
-                )
-                for s in seqs
-            ]
-        ).astype(np.float32)
-        esm_morgan = np.hstack([esm_mat, morgan_mat])
-
-        def _extract_head_arrays(key: str, default_val: float = 0.0) -> Tuple[np.ndarray, np.ndarray]:
+    @staticmethod
+    def _extract_masked_label_arrays(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+        """Extrae máscaras de disponibilidad y arrays de etiquetas por cabeza."""
+        def _extract_head(key: str, default_val: float = 0.0) -> Tuple[np.ndarray, np.ndarray]:
             valid = np.array([r.get(key) is not None for r in rows], dtype=bool)
             vals = np.array([float(r[key]) if r.get(key) is not None else default_val for r in rows], dtype=float)
             return valid, vals
 
-        valid_acp, y_acp_f = _extract_head_arrays("is_acp", 0.0)
-        valid_amp, y_amp_f = _extract_head_arrays("is_amp", 0.0)
-        valid_tox, y_tox_f = _extract_head_arrays("is_tox", 0.0)
-        valid_hc50, y_hc50 = _extract_head_arrays("hc50_um", 175.0)
-        y_acp = y_acp_f.astype(int)
-        y_amp = y_amp_f.astype(int)
-        y_tox = y_tox_f.astype(int)
-        y_log_hc50 = np.log1p(np.clip(y_hc50, 1.0, 500.0))
+        valid_acp, y_acp_f = _extract_head("is_acp", 0.0)
+        valid_amp, y_amp_f = _extract_head("is_amp", 0.0)
+        valid_tox, y_tox_f = _extract_head("is_tox", 0.0)
+        valid_hc50, y_hc50 = _extract_head("hc50_um", 175.0)
+        return {
+            "valid_acp": valid_acp,
+            "y_acp": y_acp_f.astype(int),
+            "valid_amp": valid_amp,
+            "y_amp": y_amp_f.astype(int),
+            "valid_tox": valid_tox,
+            "y_tox": y_tox_f.astype(int),
+            "valid_hc50": valid_hc50,
+            "y_hc50": y_hc50,
+            "y_log_hc50": np.log1p(np.clip(y_hc50, 1.0, 500.0)),
+        }
 
-        # 2. Partición por clústeres de identidad (<= 40%) sin fuga entre train y calibración
+    def _split_and_balance_clusters(
+        self,
+        seqs: Sequence[str],
+        labels: Dict[str, Any],
+    ) -> Tuple[List[int], np.ndarray, np.ndarray]:
+        """Particiona por clústeres de identidad <= threshold y garantiza 2 clases por cabeza en train."""
         cluster_ids = cluster_sequences_by_identity(seqs, identity_threshold_pct=self.identity_threshold_pct)
         train_idx, cal_idx = split_clusters_train_calibration(
             cluster_ids, cal_fraction=0.28, random_seed=self.random_seed
         )
-        # Asegurar que cada cabeza etiquetada tenga ejemplos de ambas clases en train y datos suficientes en cal
-        for v_mask, y_bin in ((valid_acp, y_acp), (valid_amp, y_amp), (valid_tox, y_tox)):
+        for v_key, y_key in (("valid_acp", "y_acp"), ("valid_amp", "y_amp"), ("valid_tox", "y_tox")):
+            v_mask = labels[v_key]
+            y_bin = labels[y_key]
             tr_lab = train_idx[v_mask[train_idx]]
             if len(tr_lab) > 0 and len(np.unique(y_bin[tr_lab])) < 2:
                 missing_cls = 1 - int(y_bin[tr_lab][0])
@@ -543,36 +527,49 @@ class ConformalPLMPredictorSuite:
                     move_mask = np.array([cluster_ids[i] == move_c for i in cal_idx])
                     train_idx = np.concatenate([train_idx, cal_idx[move_mask]])
                     cal_idx = cal_idx[~move_mask]
+        return cluster_ids, train_idx, cal_idx
 
-        X_train = self._fit_transform_features(esm_morgan[train_idx], phys_mat[train_idx])
-        X_cal = self._transform_features(esm_morgan[cal_idx], phys_mat[cal_idx])
+    def _fit_and_calibrate_binary_head(
+        self,
+        X_train: np.ndarray,
+        X_cal: np.ndarray,
+        train_idx: np.ndarray,
+        cal_idx: np.ndarray,
+        v_mask: np.ndarray,
+        y_bin: np.ndarray,
+    ) -> Tuple[Any, float, Dict[str, float]]:
+        """Ajusta y calibra conformalmente un clasificador binario sobre ejemplos etiquetados."""
+        tr_pos = np.flatnonzero(v_mask[train_idx])
+        cal_pos = np.flatnonzero(v_mask[cal_idx])
+        tr_g = train_idx[tr_pos]
+        cal_g = cal_idx[cal_pos]
+        clf = self._make_classifier(len(tr_g))
+        clf.fit(X_train[tr_pos], y_bin[tr_g])
+        if len(cal_pos) > 0:
+            p_cal = clf.predict_proba(X_cal[cal_pos])[:, 1]
+            q_val = min(0.45, _finite_sample_conformal_quantile(np.abs(y_bin[cal_g] - p_cal), self.alpha))
+        else:
+            p_tr = clf.predict_proba(X_train[tr_pos])[:, 1]
+            q_val = min(0.45, _finite_sample_conformal_quantile(np.abs(y_bin[tr_g] - p_tr), self.alpha))
+            p_cal = p_tr
+            cal_g = tr_g
+        metrics: Dict[str, float] = {}
+        if len(np.unique(y_bin[cal_g])) == 2:
+            metrics["auroc"] = round(float(roc_auc_score(y_bin[cal_g], p_cal)), 3)
+            metrics["mcc"] = round(float(matthews_corrcoef(y_bin[cal_g], (p_cal >= 0.5).astype(int))), 3)
+        return clf, float(q_val), metrics
 
-        def _fit_and_cal_binary_head(v_mask: np.ndarray, y_bin: np.ndarray) -> Tuple[Any, float, Dict[str, float]]:
-            tr_pos = np.flatnonzero(v_mask[train_idx])
-            cal_pos = np.flatnonzero(v_mask[cal_idx])
-            tr_g = train_idx[tr_pos]
-            cal_g = cal_idx[cal_pos]
-            clf = self._make_classifier(len(tr_g))
-            clf.fit(X_train[tr_pos], y_bin[tr_g])
-            if len(cal_pos) > 0:
-                p_cal = clf.predict_proba(X_cal[cal_pos])[:, 1]
-                q_val = min(0.45, _finite_sample_conformal_quantile(np.abs(y_bin[cal_g] - p_cal), self.alpha))
-            else:
-                p_tr = clf.predict_proba(X_train[tr_pos])[:, 1]
-                q_val = min(0.45, _finite_sample_conformal_quantile(np.abs(y_bin[tr_g] - p_tr), self.alpha))
-                p_cal = p_tr
-                cal_g = tr_g
-            metrics: Dict[str, float] = {}
-            if len(np.unique(y_bin[cal_g])) == 2:
-                metrics["auroc"] = round(float(roc_auc_score(y_bin[cal_g], p_cal)), 3)
-                metrics["mcc"] = round(float(matthews_corrcoef(y_bin[cal_g], (p_cal >= 0.5).astype(int))), 3)
-            return clf, float(q_val), metrics
-
-        # 3 & 4. Ajustar y calibrar cada cabeza únicamente sobre sus ejemplos etiquetados
-        self.clf_acp, self.q_acp, acp_cal_m = _fit_and_cal_binary_head(valid_acp, y_acp)
-        self.clf_amp, self.q_amp, amp_cal_m = _fit_and_cal_binary_head(valid_amp, y_amp)
-        self.clf_tox, self.q_tox, tox_cal_m = _fit_and_cal_binary_head(valid_tox, y_tox)
-
+    def _fit_and_calibrate_hc50_head(
+        self,
+        X_train: np.ndarray,
+        X_cal: np.ndarray,
+        train_idx: np.ndarray,
+        cal_idx: np.ndarray,
+        valid_hc50: np.ndarray,
+        y_hc50: np.ndarray,
+        y_log_hc50: np.ndarray,
+    ) -> Tuple[int, float, float]:
+        """Ajusta regresor Ridge + LightGBM opcional y residuales conformales para HC50."""
         tr_hc_pos = np.flatnonzero(valid_hc50[train_idx])
         cal_hc_pos = np.flatnonzero(valid_hc50[cal_idx])
         tr_hc_g = train_idx[tr_hc_pos]
@@ -602,8 +599,119 @@ class ConformalPLMPredictorSuite:
             1.6,
             _finite_sample_conformal_quantile(np.abs(y_log_hc50[eval_g_hc] - y_log_hc50_cal_pred), self.alpha),
         )
+        mae_um = round(float(mean_absolute_error(y_hc50[eval_g_hc], np.expm1(y_log_hc50_cal_pred))), 1)
+        cov_hc50 = round(float(np.mean(np.abs(y_log_hc50[eval_g_hc] - y_log_hc50_cal_pred) <= self.q_log_hc50)), 3)
+        return int(len(tr_hc_g)), mae_um, cov_hc50
 
-        # Métricas honestas en clústeres de calibración (sin fuga homóloga)
+    def _evaluate_holdout_acp(
+        self,
+        holdout_acp_df: Optional[pd.DataFrame],
+        seen_seqs: set[str],
+        eng: PLMEmbeddingEngine,
+        m_dict: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Evalúa el desempeño de la cabeza ACP sobre un conjunto independiente holdout."""
+        if holdout_acp_df is None or holdout_acp_df.empty:
+            return {}
+        h_seqs: List[str] = []
+        h_y: List[int] = []
+        seen_h: set[str] = set()
+        for _, hr in holdout_acp_df.iterrows():
+            hs = str(hr.get("sequence", "")).strip().upper()
+            hy = self._opt_int(hr.get("is_acp"))
+            if hy is None or len(hs) < 5 or hs in seen_seqs or hs in seen_h:
+                continue
+            seen_h.add(hs)
+            h_seqs.append(hs)
+            h_y.append(hy)
+        if len(h_seqs) < 10 or len(set(h_y)) != 2:
+            return {}
+
+        h_esm, _ = eng.embed_sequences(h_seqs)
+        h_smiles = [build_peptide_smiles(s, monomer_dict=m_dict) for s in h_seqs]
+        h_morgan = np.vstack([compute_rdkit_morgan_fingerprint(sm) for sm in h_smiles]).astype(np.float32)
+        h_phys = np.vstack(
+            [
+                build_physchem_feature_vector(
+                    compute_descriptors(s, monomer_dict=m_dict),
+                    compute_helical_vector(s, monomer_dict=m_dict),
+                )
+                for s in h_seqs
+            ]
+        ).astype(np.float32)
+        X_hold = self._transform_features(np.hstack([h_esm, h_morgan]), h_phys)
+        p_hold = self.clf_acp.predict_proba(X_hold)[:, 1]
+        y_hold_arr = np.asarray(h_y, dtype=int)
+        y_hold_pred = (p_hold >= 0.5).astype(int)
+        return {
+            "holdout_source": "mACPpred2_Independent",
+            "holdout_acp_n": int(len(h_seqs)),
+            "holdout_acp_auroc": round(float(roc_auc_score(y_hold_arr, p_hold)), 3),
+            "holdout_acp_acc": round(float(accuracy_score(y_hold_arr, y_hold_pred)), 3),
+            "holdout_acp_f1": round(float(f1_score(y_hold_arr, y_hold_pred)), 3),
+            "holdout_acp_mcc": round(float(matthews_corrcoef(y_hold_arr, y_hold_pred)), 3),
+            "holdout_acp_coverage": round(float(np.mean(np.abs(y_hold_arr - p_hold) <= self.q_acp)), 3),
+        }
+
+    def fit_from_dataframe(
+        self,
+        db_df: pd.DataFrame,
+        engine: Optional[PLMEmbeddingEngine] = None,
+        include_curated_negatives: bool = True,
+        extra_acp_df: Optional[pd.DataFrame] = None,
+        holdout_acp_df: Optional[pd.DataFrame] = None,
+    ) -> Dict[str, Any]:
+        """
+        Entrena y calibra la suite completa sobre `db_df` (y opcionalmente benchmarks
+        curados ACP `extra_acp_df`) con enmascaramiento por cabeza, partición estricta
+        por clústeres <= 40% identidad y evaluación opcional sobre `holdout_acp_df`.
+        """
+        eng = engine or get_default_plm_engine()
+        m_dict = load_monomer_dictionary()
+
+        rows, seen_seqs, n_benchmark_added = self._build_training_rows(
+            db_df=db_df,
+            include_curated_negatives=include_curated_negatives,
+            extra_acp_df=extra_acp_df,
+        )
+        if len(rows) < 12:
+            raise ValueError(f"Insuficientes secuencias ({len(rows)}) para entrenar y calibrar la suite PLM.")
+
+        seqs = [r["sequence"] for r in rows]
+        smiles_list = [build_peptide_smiles(s, monomer_dict=m_dict) for s in seqs]
+
+        esm_mat, emb_backend = eng.embed_sequences(seqs)
+        morgan_mat = np.vstack([compute_rdkit_morgan_fingerprint(sm) for sm in smiles_list]).astype(np.float32)
+        phys_mat = np.vstack(
+            [
+                build_physchem_feature_vector(
+                    compute_descriptors(s, monomer_dict=m_dict),
+                    compute_helical_vector(s, monomer_dict=m_dict),
+                )
+                for s in seqs
+            ]
+        ).astype(np.float32)
+        esm_morgan = np.hstack([esm_mat, morgan_mat])
+
+        labels = self._extract_masked_label_arrays(rows)
+        cluster_ids, train_idx, cal_idx = self._split_and_balance_clusters(seqs, labels)
+
+        X_train = self._fit_transform_features(esm_morgan[train_idx], phys_mat[train_idx])
+        X_cal = self._transform_features(esm_morgan[cal_idx], phys_mat[cal_idx])
+
+        self.clf_acp, self.q_acp, acp_cal_m = self._fit_and_calibrate_binary_head(
+            X_train, X_cal, train_idx, cal_idx, labels["valid_acp"], labels["y_acp"]
+        )
+        self.clf_amp, self.q_amp, amp_cal_m = self._fit_and_calibrate_binary_head(
+            X_train, X_cal, train_idx, cal_idx, labels["valid_amp"], labels["y_amp"]
+        )
+        self.clf_tox, self.q_tox, tox_cal_m = self._fit_and_calibrate_binary_head(
+            X_train, X_cal, train_idx, cal_idx, labels["valid_tox"], labels["y_tox"]
+        )
+        n_train_hc50, mae_hc50, cov_hc50 = self._fit_and_calibrate_hc50_head(
+            X_train, X_cal, train_idx, cal_idx, labels["valid_hc50"], labels["y_hc50"], labels["y_log_hc50"]
+        )
+
         cal_metrics: Dict[str, float] = {}
         if "auroc" in acp_cal_m:
             cal_metrics["cal_acp_auroc"] = acp_cal_m["auroc"]
@@ -613,13 +721,9 @@ class ConformalPLMPredictorSuite:
             cal_metrics["cal_amp_mcc"] = amp_cal_m["mcc"]
         if "auroc" in tox_cal_m:
             cal_metrics["cal_tox_auroc"] = tox_cal_m["auroc"]
-        cal_metrics["cal_hc50_mae_um"] = round(
-            float(mean_absolute_error(y_hc50[eval_g_hc], np.expm1(y_log_hc50_cal_pred))), 1
-        )
-        cov_hc50 = float(np.mean(np.abs(y_log_hc50[eval_g_hc] - y_log_hc50_cal_pred) <= self.q_log_hc50))
-        cal_metrics["cal_hc50_coverage"] = round(cov_hc50, 3)
+        cal_metrics["cal_hc50_mae_um"] = mae_hc50
+        cal_metrics["cal_hc50_coverage"] = cov_hc50
 
-        # 5. Ajustar índice de Dominio de Aplicabilidad (AD) en espacio de embeddings normalizados
         ad_space = self._build_ad_space(esm_mat, morgan_mat)
         self.ad_k = min(5, max(2, len(ad_space) - 1))
         self.ad_nn = NearestNeighbors(n_neighbors=self.ad_k + 1, metric="cosine")
@@ -629,53 +733,7 @@ class ConformalPLMPredictorSuite:
         self.ad_threshold_in = max(0.08, float(np.percentile(mean_loo, 80)))
         self.ad_threshold_out = max(self.ad_threshold_in + 0.05, float(np.percentile(mean_loo, 96)))
 
-        # 6. Evaluación externa en conjunto independiente holdout (p. ej. mACPpred2 Independent.fasta)
-        holdout_metrics: Dict[str, Any] = {}
-        if holdout_acp_df is not None and not holdout_acp_df.empty:
-            h_seqs: List[str] = []
-            h_y: List[int] = []
-            seen_h: set[str] = set()
-            for _, hr in holdout_acp_df.iterrows():
-                hs = str(hr.get("sequence", "")).strip().upper()
-                hy = _opt_int(hr.get("is_acp"))
-                if hy is None or len(hs) < 5 or hs in seen_seqs or hs in seen_h:
-                    continue
-                seen_h.add(hs)
-                h_seqs.append(hs)
-                h_y.append(hy)
-            if len(h_seqs) >= 10 and len(set(h_y)) == 2:
-                h_esm, _ = eng.embed_sequences(h_seqs)
-                h_smiles = [build_peptide_smiles(s, monomer_dict=m_dict) for s in h_seqs]
-                h_morgan = np.vstack([compute_rdkit_morgan_fingerprint(sm) for sm in h_smiles]).astype(np.float32)
-                h_phys = np.vstack(
-                    [
-                        build_physchem_feature_vector(
-                            compute_descriptors(s, monomer_dict=m_dict),
-                            compute_helical_vector(s, monomer_dict=m_dict),
-                        )
-                        for s in h_seqs
-                    ]
-                ).astype(np.float32)
-                X_hold = self._transform_features(np.hstack([h_esm, h_morgan]), h_phys)
-                p_hold = self.clf_acp.predict_proba(X_hold)[:, 1]
-                y_hold_arr = np.asarray(h_y, dtype=int)
-                y_hold_pred = (p_hold >= 0.5).astype(int)
-                holdout_metrics = {
-                    "holdout_source": "mACPpred2_Independent",
-                    "holdout_acp_n": int(len(h_seqs)),
-                    "holdout_acp_auroc": round(float(roc_auc_score(y_hold_arr, p_hold)), 3),
-                    "holdout_acp_acc": round(float(accuracy_score(y_hold_arr, y_hold_pred)), 3),
-                    "holdout_acp_f1": round(float(f1_score(y_hold_arr, y_hold_pred)), 3),
-                    "holdout_acp_mcc": round(float(matthews_corrcoef(y_hold_arr, y_hold_pred)), 3),
-                    "holdout_acp_coverage": round(
-                        float(np.mean(np.abs(y_hold_arr - p_hold) <= self.q_acp)), 3
-                    ),
-                }
-
-        n_train_acp = int(np.sum(valid_acp[train_idx]))
-        n_train_amp = int(np.sum(valid_amp[train_idx]))
-        n_train_tox = int(np.sum(valid_tox[train_idx]))
-        n_train_hc50 = int(len(tr_hc_g))
+        holdout_metrics = self._evaluate_holdout_acp(holdout_acp_df, seen_seqs, eng, m_dict)
 
         self.is_fitted = True
         self.metadata = {
@@ -683,9 +741,9 @@ class ConformalPLMPredictorSuite:
             "n_total": len(rows),
             "n_benchmark_added": n_benchmark_added,
             "n_train": int(len(train_idx)),
-            "n_train_acp": n_train_acp,
-            "n_train_amp": n_train_amp,
-            "n_train_tox": n_train_tox,
+            "n_train_acp": int(np.sum(labels["valid_acp"][train_idx])),
+            "n_train_amp": int(np.sum(labels["valid_amp"][train_idx])),
+            "n_train_tox": int(np.sum(labels["valid_tox"][train_idx])),
             "n_train_hc50": n_train_hc50,
             "n_cal": int(len(cal_idx)),
             "n_clusters": int(len(set(cluster_ids))),
