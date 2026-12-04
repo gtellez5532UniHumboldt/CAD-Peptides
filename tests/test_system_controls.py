@@ -672,14 +672,18 @@ def test_no_legacy_peptide_names_in_public_surfaces():
 
     forbidden = re.compile(r"cruzioseptin|crucioseptin|czs5|n4[-_]\d+|n8[-_]\d+", re.I)
     root = pathlib.Path(__file__).resolve().parent.parent
-    files_to_check = [
-        root / "app.py",
-        root / "README.md",
-        root / "CITATIONS.md",
-        root / "docs" / "manual_usuario_y_calculos.md",
-        root / "data" / "dbs_raw" / "curated_amp_acp_reference.csv",
-        root / "data" / "dbs_raw" / "README.md",
-    ] + sorted((root / "src").rglob("*.py"))
+    files_to_check = (
+        [
+            root / "app.py",
+            root / "README.md",
+            root / "CITATIONS.md",
+            root / "docs" / "manual_usuario_y_calculos.md",
+            root / "data" / "dbs_raw" / "curated_amp_acp_reference.csv",
+            root / "data" / "dbs_raw" / "README.md",
+        ]
+        + sorted((root / "src").rglob("*.py"))
+        + sorted((root / "ui").rglob("*.py"))
+    )
 
     offenders = []
     for p in files_to_check:
