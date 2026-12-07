@@ -1028,12 +1028,21 @@ def evaluate_peptide_functional(
     )
     tox_hemo_sum = float(tox_prob + hemo_prob)
 
-    # 5. Concentración efectiva media estimada e Índice de Selectividad (SI)
-    estimated_ic50_um = float(acp_res["estimated_ic50_um"])
-    selectivity_index = float(hc50_um / estimated_ic50_um)
+    # 5. Concentración efectiva media estimada (MIC/IC50) e Índice de Selectividad (SI)
+    estimated_mic_um, estimated_ic50_um = _estimate_potency_mic_ic50_um(
+        acp_score=acp_score,
+        amp_prob=float(amp_res["amp_ensemble_prob"]),
+        strain_activities=amp_res.get("strain_activities"),
+    )
+    mode = getattr(cfg, "targeting_mode", "MIXED_DUAL")
+    eff_potency_um = _select_effective_potency_um(
+        targeting_mode=mode,
+        estimated_mic_um=estimated_mic_um,
+        estimated_ic50_um=estimated_ic50_um,
+    )
+    selectivity_index = float(hc50_um / max(0.5, eff_potency_um))
 
     # 6. Deseabilidad multiobjetivo de Derringer-Suich
-    mode = getattr(cfg, "targeting_mode", "MIXED_DUAL")
     desirability, _ = compute_derringer_suich_desirability(
         acp_score=acp_score,
         tox_hemo_sum=tox_hemo_sum,
@@ -1066,6 +1075,21 @@ def evaluate_peptide_functional(
         is_heur = True
 
     exp_ref_snapshot = dict(_REFERENCE_CONTROLS_BY_SEQ[seq]) if seq in _REFERENCE_CONTROLS_BY_SEQ else None
+    qsar_channels: Dict[str, float] = {
+        "qsar_acp": round(float(acp_res["acp_ensemble_prob"]), 4),
+        "qsar_amp": round(float(amp_res["amp_ensemble_prob"]), 4),
+        "qsar_tox": round(float(tox_prob), 4),
+        "qsar_hemo": round(float(hemo_prob), 4),
+        "qsar_hc50": round(float(hc50_um), 2),
+        "qsar_mic_um": round(float(estimated_mic_um), 2),
+        "qsar_ic50_um": round(float(estimated_ic50_um), 2),
+    }
+    chem_gaps = _build_chemistry_gap_flags(
+        n_term_mod=n_term_mod,
+        c_term_mod=c_term_mod,
+        non_natural_positions=non_natural_positions,
+        used_canonical_ml=False,
+    )
 
     return FunctionalPrediction(
         acp_score=acp_score,
@@ -1087,9 +1111,10 @@ def evaluate_peptide_functional(
         hemolysis_prob=float(hemo_prob),
         tox_hemo_sum=float(tox_hemo_sum),
         hc50_um=float(hc50_um),
-        estimated_ic50_um=estimated_ic50_um,
+        estimated_ic50_um=round(float(estimated_ic50_um), 2),
+        estimated_mic_um=round(float(estimated_mic_um), 2),
         half_life_min=float(half_life_min),
-        selectivity_index=float(selectivity_index),
+        selectivity_index=round(float(selectivity_index), 2),
         desirability_score=float(desirability),
         passes_exclusion_filters=bool(passes),
         is_experimental_ref=bool(is_experimental_ref or used_any_ref),
@@ -1109,7 +1134,213 @@ def evaluate_peptide_functional(
         anti_reward_hack_penalty=ar_penalty,
         experimental_reference=exp_ref_snapshot,
         conservative_desirability=round(float(desirability * (1.0 - 0.5 * ar_penalty)), 3),
+        channel_predictions=qsar_channels,
+        epistemic_disagreement=round(
+            float(
+                np.std([acp_res["anticp2_prob"], acp_res["mlacp2_prob"], acp_res["xdeep_acpep_prob"]])
+                if mode == "ACP_FOCUSED"
+                else np.std([amp_res["amp_probability"], amp_res["macrel_amp_prob"], amp_res["ampeppy_prob"]])
+            ),
+            4,
+        ),
+        chemistry_gap_flags=chem_gaps,
     )
+
+
+def _build_chemistry_gap_flags(
+    n_term_mod: Optional[str] = None,
+    c_term_mod: Optional[str] = None,
+    non_natural_positions: Optional[Dict[int, str]] = None,
+    used_canonical_ml: bool = False,
+) -> List[str]:
+    """Identifica modificaciones químicas no modeladas nativamente por predictores L-canónicos."""
+    flags: List[str] = []
+    nnaas = non_natural_positions or {}
+    d_count = sum(1 for v in nnaas.values() if str(v).lower().startswith("d") and len(str(v)) == 2)
+    other_nnaa = len(nnaas) - d_count
+    scope = "Modelos ML/PLM canónicos" if used_canonical_ml else "QSAR/Motivos canónicos"
+    if n_term_mod:
+        flags.append(f"Cap N-term '{n_term_mod}-': no evaluado directamente por {scope}")
+    if c_term_mod:
+        flags.append(f"Cap C-term '-{c_term_mod}': no evaluado directamente por {scope} (ajustado en Cavaco t1/2)")
+    if d_count > 0:
+        flags.append(f"{d_count} D-aminoácido(s): {scope} leen solo esqueleto L; ajuste en HemoPI2-QSAR/Cavaco")
+    if other_nnaa > 0:
+        flags.append(f"{other_nnaa} NNAA(s): {scope} usan análogo canónico (firma RDKit en PLM/Bóveda)")
+    return flags
+
+
+def _estimate_potency_mic_ic50_um(
+    acp_score: float,
+    amp_prob: float,
+    strain_activities: Optional[Dict[str, float]] = None,
+) -> Tuple[float, float]:
+    """Estima potencia antimicrobiana (MIC µM) y antitumoral (IC50 µM) de forma log-monótona y separada."""
+    eff_amp = float(np.clip(amp_prob, 0.01, 0.99))
+    if strain_activities:
+        s_vals = [float(v) for v in strain_activities.values() if v is not None]
+        if s_vals:
+            eff_amp = float(np.clip(0.75 * eff_amp + 0.25 * float(np.mean(s_vals)), 0.01, 0.99))
+    eff_acp = float(np.clip(acp_score / 3.0, 0.01, 0.99))
+    est_mic = float(np.clip(220.0 * math.exp(-4.15 * eff_amp), 1.5, 256.0))
+    est_ic50 = float(np.clip(190.0 * math.exp(-3.65 * eff_acp), 2.0, 256.0))
+    return round(est_mic, 2), round(est_ic50, 2)
+
+
+def _select_effective_potency_um(
+    targeting_mode: str,
+    estimated_mic_um: float,
+    estimated_ic50_um: float,
+) -> float:
+    if targeting_mode == "AMP_FOCUSED":
+        return max(0.5, float(estimated_mic_um))
+    if targeting_mode == "ACP_FOCUSED":
+        return max(0.5, float(estimated_ic50_um))
+    return max(0.5, float(min(estimated_mic_um, estimated_ic50_um)))
+
+
+def fuse_functional_predictions(
+    record: PeptideRecord,
+    filter_cfg: Optional[FilterConfig] = None,
+    desirability_weights: Optional[Dict[str, float]] = None,
+    family_calibrator: Optional[Any] = None,
+) -> FunctionalPrediction:
+    """
+    Consolida de manera consistente todos los canales almacenados en `record.functional.channel_predictions`
+    (Modelos Publicados Locales, Suite Conformal PLM 90% y QSAR), preservando trazabilidad,
+    recentrando los intervalos Conformales sobre el punto fusionado sin sobrescribir entre silos y
+    aplicando calibración por familia si está disponible.
+    """
+    cfg = filter_cfg or FilterConfig()
+    mode = getattr(cfg, "targeting_mode", "MIXED_DUAL")
+    f = record.functional
+    ch = f.channel_predictions
+    ar_pen = float(f.anti_reward_hack_penalty)
+
+    # 1. Consolidar AMP
+    pub_amp_vals = [ch[k] for k in ("macrel_amp", "ampeppy_amp", "pyampa_amp") if k in ch]
+    if pub_amp_vals:
+        f.amp_ensemble_prob = round(float(np.mean(pub_amp_vals)), 3)
+        f.connector_backends["amp_suite"] = (
+            f"Modelos Publicados Locales ({len(pub_amp_vals)} canales reales)"
+        )
+    elif "plm_amp" in ch:
+        f.amp_ensemble_prob = round(float(ch["plm_amp"]), 3)
+
+    # 2. Consolidar ACP
+    pub_acp_vals = [ch[k] for k in ("anticp2_acp", "mtl_acp") if k in ch]
+    if pub_acp_vals:
+        f.acp_ensemble_prob = round(float(np.mean(pub_acp_vals)), 3)
+        f.acp_score = round(float(np.clip(f.acp_ensemble_prob * 3.01, 0.15, 3.00)), 3)
+        f.connector_backends["acp_suite"] = (
+            "Modelo Local Publicado (MTL-Peptide ESM2-650M)"
+            if ("mtl_acp" in ch and "anticp2_acp" not in ch)
+            else "CLI AntiCP2 + Modelos Locales"
+        )
+    elif "plm_acp" in ch:
+        f.acp_ensemble_prob = round(float(ch["plm_acp"]), 3)
+        f.acp_score = round(float(np.clip(ch["plm_acp"] * 3.01, 0.15, 3.00)), 3)
+
+    # 3. Consolidar Toxicidad y Hemólisis / HC50
+    if "toxinpred3_tox" in ch:
+        f.toxicity_prob = round(float(ch["toxinpred3_tox"]), 3)
+    elif "pyampa_tox" in ch:
+        f.toxicity_prob = round(float(ch["pyampa_tox"]), 3)
+    elif "plm_tox" in ch:
+        f.toxicity_prob = round(float(ch["plm_tox"]), 3)
+
+    if "hemopi2_hc50" in ch:
+        f.hc50_um = round(float(np.clip(ch["hemopi2_hc50"], 1.0, 1000.0)), 2)
+    elif "plm_hc50" in ch:
+        f.hc50_um = round(float(ch["plm_hc50"]), 1)
+
+    if "hemopi2_hemo" in ch:
+        f.hemolysis_prob = round(float(ch["hemopi2_hemo"]), 3)
+    elif "macrel_hemo" in ch:
+        f.hemolysis_prob = round(float(ch["macrel_hemo"]), 3)
+    elif "plm_hc50" in ch:
+        f.hemolysis_prob = round(float(np.clip(44.0 / (f.hc50_um + 15.0) + 0.2 * ar_pen, 0.04, 0.95)), 3)
+
+    f.tox_hemo_sum = round(float(f.toxicity_prob + f.hemolysis_prob), 3)
+
+    # 4. Potencias separadas y desacuerdo epistémico real
+    est_mic, est_ic50 = _estimate_potency_mic_ic50_um(
+        acp_score=f.acp_score,
+        amp_prob=f.amp_ensemble_prob or f.amp_probability,
+        strain_activities=f.strain_activities,
+    )
+    f.estimated_mic_um = est_mic
+    f.estimated_ic50_um = est_ic50
+
+    spread_sources: List[float] = []
+    if mode in ("AMP_FOCUSED", "MIXED_DUAL") and len(pub_amp_vals) >= 2:
+        spread_sources.append(float(np.std(pub_amp_vals)))
+    if mode in ("ACP_FOCUSED", "MIXED_DUAL") and len(pub_acp_vals) >= 2:
+        spread_sources.append(float(np.std(pub_acp_vals)))
+    if "plm_amp" in ch and pub_amp_vals and mode in ("AMP_FOCUSED", "MIXED_DUAL"):
+        spread_sources.append(abs(float(np.mean(pub_amp_vals)) - float(ch["plm_amp"])) * 0.5)
+    if "plm_acp" in ch and pub_acp_vals and mode in ("ACP_FOCUSED", "MIXED_DUAL"):
+        spread_sources.append(abs(float(np.mean(pub_acp_vals)) - float(ch["plm_acp"])) * 0.5)
+    if "plm_hc50" in ch and "hemopi2_hc50" in ch:
+        spread_sources.append(
+            min(0.40, abs(math.log10(max(1.0, ch["hemopi2_hc50"])) - math.log10(max(1.0, ch["plm_hc50"]))) * 0.4)
+        )
+    f.epistemic_disagreement = round(float(np.mean(spread_sources)), 4) if spread_sources else 0.0
+
+    # 5. Recentración Conformal consistente sobre el punto fusionado
+    has_plm_widths = bool(f.plm_model_id) and ("plm_half_hc50_low" in ch or f.hc50_ci_low > 0.0)
+    if has_plm_widths and "plm_half_hc50_low" in ch:
+        f.acp_ci_low = round(float(np.clip(f.acp_score - ch.get("plm_half_acp_score", 0.3), 0.0, 3.0)), 3)
+        f.acp_ci_high = round(float(np.clip(f.acp_score + ch.get("plm_half_acp_score_hi", 0.3), f.acp_ci_low, 3.0)), 3)
+        f.amp_ci_low = round(float(np.clip(f.amp_ensemble_prob - ch.get("plm_half_amp", 0.15), 0.0, 1.0)), 3)
+        f.amp_ci_high = round(float(np.clip(f.amp_ensemble_prob + ch.get("plm_half_amp_hi", 0.15), f.amp_ci_low, 1.0)), 3)
+        f.tox_ci_high = round(float(np.clip(f.toxicity_prob + ch.get("plm_half_tox", 0.15), f.toxicity_prob, 1.0)), 3)
+        f.hc50_ci_low = round(float(np.clip(f.hc50_um - ch.get("plm_half_hc50_low", 40.0), 5.0, f.hc50_um)), 1)
+        f.hc50_ci_high = round(float(max(f.hc50_um, f.hc50_um + ch.get("plm_half_hc50_high", 80.0))), 1)
+
+    # 6. Calibración por familia (si se provee)
+    if family_calibrator is not None and getattr(family_calibrator, "is_fitted", False):
+        deltas = family_calibrator.apply_to_record(record, targeting_mode=mode)
+        f.family_calibration_deltas = dict(deltas)
+        f.calibrated_by_family_id = str(getattr(family_calibrator, "campaign_id", "family_cal"))
+
+    # 7. Estado de fuentes, brecha química, SI, deseabilidad y viabilidad
+    has_pub_amp = bool(pub_amp_vals)
+    has_pub_acp = bool(pub_acp_vals)
+    has_pub_tox = ("toxinpred3_tox" in ch) or ("pyampa_tox" in ch)
+    has_pub_hemo = ("hemopi2_hc50" in ch) or ("hemopi2_hemo" in ch)
+    has_plm = bool(f.plm_model_id) and ("plm_acp" in ch or "plm_amp" in ch)
+
+    if (has_pub_amp and has_pub_tox and has_pub_hemo) and (mode == "AMP_FOCUSED" or has_pub_acp):
+        f.prediction_source = (
+            "Published_Local_Models_Batch+Conformal"
+            if has_plm
+            else "Published_Local_Models_Batch"
+        )
+        f.is_heuristic_fallback = False
+    elif has_plm:
+        f.prediction_source = f"PLM_Conformal_{int(round((1.0 - f.conformal_alpha) * 100))}%"
+        f.is_heuristic_fallback = False
+    elif pub_amp_vals or pub_acp_vals or has_pub_tox or has_pub_hemo:
+        f.prediction_source = "Hybrid_Published_Local_Plus_QSAR"
+        f.is_heuristic_fallback = True
+
+    f.chemistry_gap_flags = _build_chemistry_gap_flags(
+        n_term_mod=record.chem_info.n_term_mod,
+        c_term_mod=record.chem_info.c_term_mod,
+        non_natural_positions=record.chem_info.non_natural_positions,
+        used_canonical_ml=(has_pub_amp or has_pub_acp or has_plm),
+    )
+
+    eff_pot = _select_effective_potency_um(mode, f.estimated_mic_um, f.estimated_ic50_um)
+    f.selectivity_index = round(float(f.hc50_um / eff_pot), 2)
+
+    apply_viability_filters_to_pool(
+        [record],
+        filter_cfg=cfg,
+        desirability_weights=desirability_weights,
+    )
+    return f
 
 
 def _apply_ad_penalties_to_conservative_desirability(
@@ -1146,99 +1377,54 @@ def apply_conformal_plm_result_to_record(
     conf_res: Any,
     filter_cfg: Optional[FilterConfig] = None,
     desirability_weights: Optional[Dict[str, float]] = None,
+    family_calibrator: Optional[Any] = None,
 ) -> PeptideRecord:
     """
-    Aplica una predicción calibrada `ConformalPredictionResult` (Fase 2: ESM-2 + Morgan +
-    Split Conformal 90% + AD) sobre `record.functional`, calculando además
-    `conservative_desirability` sobre las cotas conservadoras (LCB/UCB) y penalizando
-    candidatos fuera de dominio (`Out-of-Domain`).
+    Registra una predicción calibrada `ConformalPredictionResult` (Fase 2: ESM-2 + Morgan +
+    Split Conformal 90% + AD) en `channel_predictions` y consolida mediante
+    `fuse_functional_predictions` preservando canales publicados si ya existen.
     """
     cfg = filter_cfg or FilterConfig()
-    mode = getattr(cfg, "targeting_mode", "MIXED_DUAL")
     f = record.functional
 
-    # Integrar predicciones ML calibradas respetando la guardia anti-reward-hacking
     ar_pen = float(f.anti_reward_hack_penalty)
     acp_prob_cal = float(np.clip(conf_res.acp_prob - 0.5 * ar_pen, 0.02, 0.99))
     amp_prob_cal = float(np.clip(conf_res.amp_prob - 0.5 * ar_pen, 0.02, 0.99))
     tox_prob_cal = float(np.clip(conf_res.tox_prob + 0.3 * ar_pen, 0.02, 0.98))
     hc50_cal = float(np.clip(conf_res.hc50_um * (1.0 - 0.65 * ar_pen), 8.0, 420.0))
-    hemo_cal = float(np.clip(44.0 / (hc50_cal + 15.0) + 0.2 * ar_pen, 0.04, 0.95))
 
     acp_score_cal = round(float(np.clip(acp_prob_cal * 3.01, 0.15, 3.00)), 3)
     acp_ci_low_score = round(float(np.clip((conf_res.acp_ci_low - 0.5 * ar_pen) * 3.01, 0.0, 3.00)), 3)
     acp_ci_high_score = round(float(np.clip(conf_res.acp_ci_high * 3.01, acp_ci_low_score, 3.00)), 3)
+    amp_ci_low_val = float(max(0.0, conf_res.amp_ci_low - 0.5 * ar_pen))
     hc50_ci_low_val = round(float(np.clip(conf_res.hc50_ci_low * (1.0 - 0.65 * ar_pen), 5.0, hc50_cal)), 1)
     hc50_ci_high_val = round(float(max(hc50_cal, conf_res.hc50_ci_high)), 1)
     tox_ci_high_val = round(float(np.clip(conf_res.tox_ci_high + 0.3 * ar_pen, tox_prob_cal, 1.0)), 3)
-    hemo_ucb = float(np.clip(44.0 / (hc50_ci_low_val + 15.0) + 0.2 * ar_pen, hemo_cal, 0.99))
 
-    tox_hemo_mid = round(tox_prob_cal + hemo_cal, 3)
-    tox_hemo_ucb = round(min(2.0, tox_ci_high_val + hemo_ucb), 3)
+    f.channel_predictions["plm_acp"] = round(acp_prob_cal, 4)
+    f.channel_predictions["plm_amp"] = round(amp_prob_cal, 4)
+    f.channel_predictions["plm_tox"] = round(tox_prob_cal, 4)
+    f.channel_predictions["plm_hc50"] = round(hc50_cal, 2)
+    f.channel_predictions["plm_half_acp_score"] = round(max(0.0, acp_score_cal - acp_ci_low_score), 4)
+    f.channel_predictions["plm_half_acp_score_hi"] = round(max(0.0, acp_ci_high_score - acp_score_cal), 4)
+    f.channel_predictions["plm_half_amp"] = round(max(0.0, amp_prob_cal - amp_ci_low_val), 4)
+    f.channel_predictions["plm_half_amp_hi"] = round(max(0.0, float(conf_res.amp_ci_high) - amp_prob_cal), 4)
+    f.channel_predictions["plm_half_tox"] = round(max(0.0, tox_ci_high_val - tox_prob_cal), 4)
+    f.channel_predictions["plm_half_hc50_low"] = round(max(0.0, hc50_cal - hc50_ci_low_val), 2)
+    f.channel_predictions["plm_half_hc50_high"] = round(max(0.0, hc50_ci_high_val - hc50_cal), 2)
 
-    # Deseabilidad nominal (punto medio) y conservadora (LCB de potencia/HC50 + UCB de tox/hemo)
-    des_mid, _ = compute_derringer_suich_desirability(
-        acp_score=acp_score_cal,
-        tox_hemo_sum=tox_hemo_mid,
-        hc50_um=hc50_cal,
-        amp_prob=amp_prob_cal,
-        half_life_min=f.half_life_min,
-        weights=desirability_weights,
-        targeting_mode=mode,
-    )
-    des_cons, _ = compute_derringer_suich_desirability(
-        acp_score=acp_ci_low_score,
-        tox_hemo_sum=tox_hemo_ucb,
-        hc50_um=hc50_ci_low_val,
-        amp_prob=max(0.0, conf_res.amp_ci_low - 0.5 * ar_pen),
-        half_life_min=f.half_life_min,
-        weights=desirability_weights,
-        targeting_mode=mode,
-    )
-    des_cons = _apply_ad_penalties_to_conservative_desirability(des_cons, conf_res.ad_status)
-
-    passes, reasons = evaluate_viability_rules(
-        acp_score=acp_score_cal,
-        tox_hemo_sum=tox_hemo_mid,
-        hc50_um=hc50_cal,
-        filter_cfg=cfg,
-        amp_prob=amp_prob_cal,
-    )
-    passes, reasons = _apply_ad_viability_guard(
-        passes=passes,
-        reasons=reasons,
-        ad_status=conf_res.ad_status,
-        ad_distance=conf_res.ad_distance,
-        filter_cfg=cfg,
-    )
-
-    f.acp_score = acp_score_cal
-    f.acp_ensemble_prob = round(acp_prob_cal, 3)
-    f.amp_ensemble_prob = round(amp_prob_cal, 3)
-    f.toxicity_prob = round(tox_prob_cal, 3)
-    f.hemolysis_prob = round(hemo_cal, 3)
-    f.tox_hemo_sum = tox_hemo_mid
-    f.hc50_um = round(hc50_cal, 1)
-    f.estimated_ic50_um = round(float(max(3.5, 38.0 - 10.5 * acp_score_cal)), 2)
-    f.selectivity_index = round(float(f.hc50_um / f.estimated_ic50_um), 2)
-    f.desirability_score = round(float(des_mid), 3)
-    f.conservative_desirability = round(float(des_cons), 3)
-    f.passes_exclusion_filters = bool(passes)
-    f.filter_reasons = reasons
     f.conformal_alpha = float(conf_res.conformal_alpha)
-    f.acp_ci_low = acp_ci_low_score
-    f.acp_ci_high = acp_ci_high_score
-    f.amp_ci_low = round(float(max(0.0, conf_res.amp_ci_low - 0.5 * ar_pen)), 3)
-    f.amp_ci_high = round(float(conf_res.amp_ci_high), 3)
-    f.hc50_ci_low = hc50_ci_low_val
-    f.hc50_ci_high = hc50_ci_high_val
-    f.tox_ci_high = tox_ci_high_val
     f.ad_distance = float(conf_res.ad_distance)
     f.ad_status = str(conf_res.ad_status)
     f.plm_model_id = str(conf_res.embedding_backend)
-    f.prediction_source = f"PLM_Conformal_{int(round((1.0 - conf_res.conformal_alpha) * 100))}%"
-    f.is_heuristic_fallback = False
     f.connector_backends["plm_conformal_suite"] = f"{conf_res.model_summary} | {conf_res.embedding_backend}"
+
+    fuse_functional_predictions(
+        record=record,
+        filter_cfg=cfg,
+        desirability_weights=desirability_weights,
+        family_calibrator=family_calibrator,
+    )
     return record
 
 
@@ -1316,14 +1502,15 @@ def evaluate_pool_with_external_predictors(
     desirability_weights: Optional[Dict[str, float]] = None,
     selected_connectors: Optional[Sequence[str]] = None,
     use_cache: bool = True,
+    family_calibrator: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Evalúa en lote las secuencias activas usando los modelos publicados instalados
-    localmente en los entornos sidecar `.predictors/` (`Macrel`, `amPEPpy`, `PyAMPA`,
-    `ToxinPred 3.0`, `HemoPI 2.0` y `AntiCP 2.0` si estuviera instalado).
+    localmente en los entornos sidecar `.predictors/` (`MTL-Peptide`, `Macrel`, `amPEPpy`,
+    `PyAMPA`, `ToxinPred 3.0`, `HemoPI 2.0` y `AntiCP 2.0`), registrando cada canal crudo
+    en `channel_predictions` y fusionando sin sobrescribir la incertidumbre Conformal.
     """
     cfg = filter_cfg or FilterConfig()
-    mode = getattr(cfg, "targeting_mode", "MIXED_DUAL")
     status_map = get_connectors_status()
     supported_order = ("mtl_acp", "macrel", "ampeppy", "pyampa", "toxinpred3", "hemopi2", "anticp2")
 
@@ -1369,117 +1556,71 @@ def evaluate_pool_with_external_predictors(
         if not key:
             continue
         f = rec.functional
-        real_amp_vals: List[float] = []
         changed = False
 
         if key in macrel_res:
             f.macrel_amp_prob = float(macrel_res[key]["amp_prob"])
+            f.channel_predictions["macrel_amp"] = round(f.macrel_amp_prob, 4)
+            f.channel_predictions["macrel_hemo"] = round(float(macrel_res[key]["hemo_prob"]), 4)
             f.connector_backends["macrel"] = "Modelo Oficial Local (Macrel 1.6.1 ONNX)"
-            real_amp_vals.append(f.macrel_amp_prob)
             changed = True
         if key in ampeppy_res:
             f.ampeppy_prob = float(ampeppy_res[key])
+            f.channel_predictions["ampeppy_amp"] = round(f.ampeppy_prob, 4)
             f.connector_backends["ampeppy"] = "Modelo Oficial Local (amPEPpy 1.1.0 RF-CTD)"
-            real_amp_vals.append(f.ampeppy_prob)
             changed = True
         if key in pyampa_res:
             pa = pyampa_res[key]
             f.amp_probability = float(pa["amp_prob"])
             f.cpp_probability = float(pa["cpp_prob"])
+            f.channel_predictions["pyampa_amp"] = round(f.amp_probability, 4)
+            f.channel_predictions["pyampa_tox"] = round(float(pa["tox_prob"]), 4)
             if pa.get("strain_activities"):
                 f.strain_activities = dict(pa["strain_activities"])
             f.connector_backends["pyampa"] = "Modelo Oficial Local (PyAMPA 5-RF + 11 Cepas)"
-            real_amp_vals.append(f.amp_probability)
             changed = True
 
-        if real_amp_vals:
-            f.amp_ensemble_prob = round(float(np.mean(real_amp_vals)), 3)
-            f.connector_backends["amp_suite"] = (
-                f"Modelos Publicados Locales ({len(real_amp_vals)} canales reales)"
-            )
-
-        tox_real = False
         if key in tox_res:
-            f.toxicity_prob = float(tox_res[key])
+            f.channel_predictions["toxinpred3_tox"] = round(float(tox_res[key]), 4)
             f.connector_backends["toxinpred3"] = "Modelo Oficial Local (ToxinPred 3.0 Extra-Trees)"
-            tox_real = True
             changed = True
         elif key in pyampa_res:
-            f.toxicity_prob = float(pyampa_res[key]["tox_prob"])
             f.connector_backends["toxinpred3"] = "Modelo Oficial Local (PyAMPA Tox RF)"
-            tox_real = True
-            changed = True
 
-        hemo_real = False
         if key in hemo_res:
-            f.hemolysis_prob = float(hemo_res[key]["hemo_prob"])
-            f.hc50_um = round(float(np.clip(hemo_res[key]["hc50_um"], 1.0, 1000.0)), 2)
+            f.channel_predictions["hemopi2_hemo"] = round(float(hemo_res[key]["hemo_prob"]), 4)
+            f.channel_predictions["hemopi2_hc50"] = round(
+                float(np.clip(hemo_res[key]["hc50_um"], 1.0, 1000.0)), 2
+            )
             f.connector_backends["hemopi2"] = "Modelo Oficial Local (HemoPI 2.0 Clf + Reg HC50)"
-            hemo_real = True
-            changed = True
-        elif key in macrel_res and "hemopi2" not in active:
-            f.hemolysis_prob = float(macrel_res[key]["hemo_prob"])
             changed = True
 
-        acp_real = False
-        real_acp_vals: List[float] = []
         if key in anticp2_res:
             f.anticp2_prob = float(anticp2_res[key])
-            real_acp_vals.append(f.anticp2_prob)
-            acp_real = True
+            f.channel_predictions["anticp2_acp"] = round(f.anticp2_prob, 4)
             changed = True
         if key in mtl_res:
             mtl_entry = mtl_res[key]
             f.connector_backends["mtl_acp"] = (
                 f"MTL-Peptide ESM2-650M (Main={mtl_entry['acp_main_prob']:.2f}, Alt={mtl_entry['acp_alt_prob']:.2f})"
             )
-            real_acp_vals.append(float(mtl_entry["acp_prob"]))
-            acp_real = True
+            f.channel_predictions["mtl_acp"] = round(float(mtl_entry["acp_prob"]), 4)
+            f.channel_predictions["mtl_acp_main"] = round(float(mtl_entry["acp_main_prob"]), 4)
+            f.channel_predictions["mtl_acp_alt"] = round(float(mtl_entry["acp_alt_prob"]), 4)
+            f.channel_predictions["mtl_tox"] = round(float(mtl_entry["tox_prob"]), 4)
             changed = True
-        if real_acp_vals:
-            f.acp_ensemble_prob = round(float(np.mean(real_acp_vals)), 3)
-            f.acp_score = round(float(np.clip(f.acp_ensemble_prob * 3.0, 0.15, 3.0)), 3)
-            f.connector_backends["acp_suite"] = (
-                "Modelo Local Publicado (MTL-Peptide ESM2-650M)"
-                if (key in mtl_res and key not in anticp2_res)
-                else "CLI AntiCP2 + Modelos Locales"
-            )
 
         if not changed:
             continue
 
         updated_count += 1
-        f.tox_hemo_sum = round(float(f.toxicity_prob + f.hemolysis_prob), 3)
-        f.selectivity_index = round(float(f.hc50_um / max(0.5, f.estimated_ic50_um)), 2)
-        des_val, _ = compute_derringer_suich_desirability(
-            acp_score=f.acp_score,
-            tox_hemo_sum=f.tox_hemo_sum,
-            hc50_um=f.hc50_um,
-            amp_prob=f.amp_ensemble_prob,
-            half_life_min=f.half_life_min,
-            weights=desirability_weights,
-            targeting_mode=mode,
-        )
-        f.desirability_score = round(float(des_val), 3)
-        des_cons = float(des_val) * (1.0 - 0.5 * float(f.anti_reward_hack_penalty))
-        f.conservative_desirability = round(
-            _apply_ad_penalties_to_conservative_desirability(des_cons, f.ad_status),
-            3,
+        fuse_functional_predictions(
+            record=rec,
+            filter_cfg=cfg,
+            desirability_weights=desirability_weights,
+            family_calibrator=family_calibrator,
         )
 
-        amp_real = bool(real_amp_vals)
-        if (amp_real and tox_real and hemo_real) and (mode == "AMP_FOCUSED" or acp_real):
-            f.prediction_source = "Published_Local_Models_Batch"
-            f.is_heuristic_fallback = False
-        else:
-            f.prediction_source = "Hybrid_Published_Local_Plus_QSAR"
-            f.is_heuristic_fallback = True
-
-    apply_viability_filters_to_pool(
-        records,
-        filter_cfg=cfg,
-        desirability_weights=desirability_weights,
-    )
     return {
         "executed_connectors": active,
         "updated_records": updated_count,
@@ -1492,7 +1633,7 @@ def apply_viability_filters_to_pool(
     filter_cfg: FilterConfig,
     desirability_weights: Optional[Dict[str, float]] = None,
 ) -> Tuple[List[PeptideRecord], List[PeptideRecord]]:
-    """Reevalúa en lote las reglas de exclusión y la deseabilidad de Derringer-Suich."""
+    """Reevalúa en lote las reglas de exclusión y la deseabilidad de Derringer-Suich sin revertir CIs."""
     viable: List[PeptideRecord] = []
     excluded: List[PeptideRecord] = []
 
@@ -1500,6 +1641,9 @@ def apply_viability_filters_to_pool(
     for rec in records:
         f = rec.functional
         amp_val = f.amp_ensemble_prob if f.amp_ensemble_prob > 0 else f.amp_probability
+        eff_pot = _select_effective_potency_um(mode, f.estimated_mic_um, f.estimated_ic50_um)
+        f.selectivity_index = round(float(f.hc50_um / eff_pot), 2)
+
         passes, reasons = evaluate_viability_rules(
             acp_score=f.acp_score,
             tox_hemo_sum=f.tox_hemo_sum,
@@ -1526,10 +1670,16 @@ def apply_viability_filters_to_pool(
             weights=desirability_weights,
             targeting_mode=mode,
         )
-        f.desirability_score = d_val
+        f.desirability_score = round(float(d_val), 3)
         if f.plm_model_id and f.hc50_ci_low > 0.0:
             ar_pen = float(f.anti_reward_hack_penalty)
-            hemo_ucb = float(np.clip(44.0 / (max(5.0, f.hc50_ci_low) + 15.0) + 0.2 * ar_pen, f.hemolysis_prob, 0.99))
+            if "hemopi2_hemo" in f.channel_predictions:
+                hemo_scale = math.sqrt(max(1.0, f.hc50_um) / max(5.0, f.hc50_ci_low))
+                hemo_ucb = float(np.clip(f.hemolysis_prob * hemo_scale, f.hemolysis_prob, 0.99))
+            else:
+                hemo_ucb = float(
+                    np.clip(44.0 / (max(5.0, f.hc50_ci_low) + 15.0) + 0.2 * ar_pen, f.hemolysis_prob, 0.99)
+                )
             tox_hemo_ucb = round(min(2.0, f.tox_ci_high + hemo_ucb), 3)
             d_cons, _ = compute_derringer_suich_desirability(
                 acp_score=f.acp_ci_low,
@@ -1542,6 +1692,12 @@ def apply_viability_filters_to_pool(
             )
             d_cons = _apply_ad_penalties_to_conservative_desirability(d_cons, f.ad_status)
             f.conservative_desirability = round(float(d_cons), 3)
+        else:
+            des_cons = float(d_val) * (1.0 - 0.5 * float(f.anti_reward_hack_penalty))
+            f.conservative_desirability = round(
+                float(_apply_ad_penalties_to_conservative_desirability(des_cons, f.ad_status)),
+                3,
+            )
 
         if passes:
             viable.append(rec)

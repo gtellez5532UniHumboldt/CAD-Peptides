@@ -430,6 +430,7 @@ class ConformalPLMPredictorSuite:
                 "is_amp": is_amp,
                 "is_tox": is_tox,
                 "hc50_um": eff_hc50,
+                "is_wetlab": src_db.lower().startswith("wetlab"),
             }
             if eff_hc50 is not None or ic50_val is not None or mic_val is not None or cat == "Hemolytic/Toxic":
                 rows_quant.append(entry)
@@ -537,6 +538,7 @@ class ConformalPLMPredictorSuite:
         cal_idx: np.ndarray,
         v_mask: np.ndarray,
         y_bin: np.ndarray,
+        sample_weights: Optional[np.ndarray] = None,
     ) -> Tuple[Any, float, Dict[str, float]]:
         """Ajusta y calibra conformalmente un clasificador binario sobre ejemplos etiquetados."""
         tr_pos = np.flatnonzero(v_mask[train_idx])
@@ -544,7 +546,10 @@ class ConformalPLMPredictorSuite:
         tr_g = train_idx[tr_pos]
         cal_g = cal_idx[cal_pos]
         clf = self._make_classifier(len(tr_g))
-        clf.fit(X_train[tr_pos], y_bin[tr_g])
+        if sample_weights is not None:
+            clf.fit(X_train[tr_pos], y_bin[tr_g], sample_weight=sample_weights[tr_g])
+        else:
+            clf.fit(X_train[tr_pos], y_bin[tr_g])
         if len(cal_pos) > 0:
             p_cal = clf.predict_proba(X_cal[cal_pos])[:, 1]
             q_val = min(0.45, _finite_sample_conformal_quantile(np.abs(y_bin[cal_g] - p_cal), self.alpha))
@@ -568,6 +573,7 @@ class ConformalPLMPredictorSuite:
         valid_hc50: np.ndarray,
         y_hc50: np.ndarray,
         y_log_hc50: np.ndarray,
+        sample_weights: Optional[np.ndarray] = None,
     ) -> Tuple[int, float, float]:
         """Ajusta regresor Ridge + LightGBM opcional y residuales conformales para HC50."""
         tr_hc_pos = np.flatnonzero(valid_hc50[train_idx])
@@ -575,8 +581,12 @@ class ConformalPLMPredictorSuite:
         tr_hc_g = train_idx[tr_hc_pos]
         cal_hc_g = cal_idx[cal_hc_pos]
 
+        sw_hc = sample_weights[tr_hc_g] if sample_weights is not None else None
         self.reg_hc50_lin = Ridge(alpha=5.0, random_state=self.random_seed)
-        self.reg_hc50_lin.fit(X_train[tr_hc_pos], y_log_hc50[tr_hc_g])
+        if sw_hc is not None:
+            self.reg_hc50_lin.fit(X_train[tr_hc_pos], y_log_hc50[tr_hc_g], sample_weight=sw_hc)
+        else:
+            self.reg_hc50_lin.fit(X_train[tr_hc_pos], y_log_hc50[tr_hc_g])
 
         if HAS_LIGHTGBM and lgb is not None and len(tr_hc_g) >= 35:
             self.reg_hc50_gbm = lgb.LGBMRegressor(
@@ -588,7 +598,10 @@ class ConformalPLMPredictorSuite:
                 random_state=self.random_seed,
                 verbose=-1,
             )
-            self.reg_hc50_gbm.fit(X_train[tr_hc_pos], y_log_hc50[tr_hc_g])
+            if sw_hc is not None:
+                self.reg_hc50_gbm.fit(X_train[tr_hc_pos], y_log_hc50[tr_hc_g], sample_weight=sw_hc)
+            else:
+                self.reg_hc50_gbm.fit(X_train[tr_hc_pos], y_log_hc50[tr_hc_g])
         else:
             self.reg_hc50_gbm = None
 
@@ -660,11 +673,13 @@ class ConformalPLMPredictorSuite:
         include_curated_negatives: bool = True,
         extra_acp_df: Optional[pd.DataFrame] = None,
         holdout_acp_df: Optional[pd.DataFrame] = None,
+        wetlab_sample_weight: float = 5.0,
     ) -> Dict[str, Any]:
         """
         Entrena y calibra la suite completa sobre `db_df` (y opcionalmente benchmarks
         curados ACP `extra_acp_df`) con enmascaramiento por cabeza, partición estricta
-        por clústeres <= 40% identidad y evaluación opcional sobre `holdout_acp_df`.
+        por clústeres <= 40% identidad, ponderación de registros Wet-Lab y evaluación opcional
+        sobre `holdout_acp_df`.
         """
         eng = engine or get_default_plm_engine()
         m_dict = load_monomer_dictionary()
@@ -694,22 +709,34 @@ class ConformalPLMPredictorSuite:
         esm_morgan = np.hstack([esm_mat, morgan_mat])
 
         labels = self._extract_masked_label_arrays(rows)
+        eff_wl_weight = max(1.0, float(wetlab_sample_weight))
+        sample_weights = np.array(
+            [eff_wl_weight if r.get("is_wetlab") else 1.0 for r in rows],
+            dtype=float,
+        )
         cluster_ids, train_idx, cal_idx = self._split_and_balance_clusters(seqs, labels)
 
         X_train = self._fit_transform_features(esm_morgan[train_idx], phys_mat[train_idx])
         X_cal = self._transform_features(esm_morgan[cal_idx], phys_mat[cal_idx])
 
         self.clf_acp, self.q_acp, acp_cal_m = self._fit_and_calibrate_binary_head(
-            X_train, X_cal, train_idx, cal_idx, labels["valid_acp"], labels["y_acp"]
+            X_train, X_cal, train_idx, cal_idx, labels["valid_acp"], labels["y_acp"], sample_weights=sample_weights
         )
         self.clf_amp, self.q_amp, amp_cal_m = self._fit_and_calibrate_binary_head(
-            X_train, X_cal, train_idx, cal_idx, labels["valid_amp"], labels["y_amp"]
+            X_train, X_cal, train_idx, cal_idx, labels["valid_amp"], labels["y_amp"], sample_weights=sample_weights
         )
         self.clf_tox, self.q_tox, tox_cal_m = self._fit_and_calibrate_binary_head(
-            X_train, X_cal, train_idx, cal_idx, labels["valid_tox"], labels["y_tox"]
+            X_train, X_cal, train_idx, cal_idx, labels["valid_tox"], labels["y_tox"], sample_weights=sample_weights
         )
         n_train_hc50, mae_hc50, cov_hc50 = self._fit_and_calibrate_hc50_head(
-            X_train, X_cal, train_idx, cal_idx, labels["valid_hc50"], labels["y_hc50"], labels["y_log_hc50"]
+            X_train,
+            X_cal,
+            train_idx,
+            cal_idx,
+            labels["valid_hc50"],
+            labels["y_hc50"],
+            labels["y_log_hc50"],
+            sample_weights=sample_weights,
         )
 
         cal_metrics: Dict[str, float] = {}

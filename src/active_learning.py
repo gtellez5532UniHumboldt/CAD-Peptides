@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,7 +44,9 @@ from src.database_mod3 import (
     normalize_activity_category,
 )
 from src.descriptors_mod1 import compute_descriptors
-from src.models import PeptideRecord
+from src.models import FilterConfig, PeptideRecord
+
+logger = logging.getLogger(__name__)
 
 try:
     import duckdb  # type: ignore
@@ -115,6 +119,11 @@ class WetLabAssayRecord:
     recorded_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     )
+    value_operator: str = "="  # '=', '>', '<'
+    is_censored: bool = False
+    campaign_id: str = ""
+    round_num: int = 0
+    seed_id: str = ""
 
 
 @dataclass
@@ -202,16 +211,26 @@ class WetLabAssayLog:
                     target_organisms TEXT,
                     activity_category TEXT,
                     notes TEXT,
-                    recorded_at TEXT
+                    recorded_at TEXT,
+                    value_operator TEXT DEFAULT '=',
+                    is_censored BOOLEAN DEFAULT FALSE,
+                    campaign_id TEXT DEFAULT '',
+                    round_num INTEGER DEFAULT 0,
+                    seed_id TEXT DEFAULT ''
                 )
                 """
             )
-            # Migración idempotente para bases existentes creadas antes del soporte multi-blanco
+            # Migración idempotente para bases existentes creadas antes del soporte multi-blanco y censura
             for col_name, col_type in (
                 ("assay_type", "TEXT"),
                 ("target_name", "TEXT"),
                 ("measured_value_um", "DOUBLE"),
                 ("reported_cc50_healthy_um", "DOUBLE"),
+                ("value_operator", "TEXT"),
+                ("is_censored", "BOOLEAN"),
+                ("campaign_id", "TEXT"),
+                ("round_num", "INTEGER"),
+                ("seed_id", "TEXT"),
             ):
                 try:
                     if HAS_DUCKDB:
@@ -225,7 +244,7 @@ class WetLabAssayLog:
                         if col_name not in existing_cols:
                             conn.execute(f"ALTER TABLE wetlab_assays ADD COLUMN {col_name} {col_type}")
                 except Exception:
-                    pass
+                    logger.debug("Migración de columna %s omitida en wetlab_assays", col_name, exc_info=True)
             if not HAS_DUCKDB:
                 conn.commit()
         finally:
@@ -247,8 +266,9 @@ class WetLabAssayLog:
                         assay_key, batch_id, name, raw_sequence, canonical_sequence,
                         modification_signature, assay_type, target_name, measured_value_um,
                         reported_mic_um, reported_ic50_um, reported_cc50_healthy_um,
-                        reported_hc50_um, target_organisms, activity_category, notes, recorded_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        reported_hc50_um, target_organisms, activity_category, notes, recorded_at,
+                        value_operator, is_censored, campaign_id, round_num, seed_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         key,
@@ -268,6 +288,11 @@ class WetLabAssayLog:
                         r.activity_category,
                         r.notes,
                         r.recorded_at,
+                        r.value_operator or "=",
+                        bool(r.is_censored),
+                        r.campaign_id or "",
+                        int(r.round_num or 0),
+                        r.seed_id or "",
                     ),
                 )
                 inserted += 1
@@ -358,6 +383,18 @@ def _infer_category_from_assays(
     return "AMP"
 
 
+def _parse_censored_value(raw_val: Any, mw_da: Optional[float] = None) -> Tuple[Optional[float], str, bool]:
+    """Detecta operadores de censura ('>', '>=', '<', '<=') y convierte la magnitud a µM."""
+    txt = "" if raw_val is None else str(raw_val).strip()
+    op = "="
+    if txt.startswith(">=") or txt.startswith(">") or txt.startswith("≥"):
+        op = ">"
+    elif txt.startswith("<=") or txt.startswith("<") or txt.startswith("≤"):
+        op = "<"
+    val_um = _safe_float(raw_val, mw_da=mw_da)
+    return val_um, op, (op != "=")
+
+
 def parse_wetlab_assay_csv(
     csv_text: str,
     default_batch_id: str = "DBTL-R1",
@@ -371,7 +408,8 @@ def parse_wetlab_assay_csv(
          `hRBC`), `value` y opcionalmente `unit` (`uM` o `ug/mL`).
       2. **Formato Ancho Resumen (1 fila por péptido):**
          Columnas `mic_um`, `ic50_um`, `cc50_healthy_um` (o `cc50_pbmcs_um`), `hc50_um`.
-    En ambos formatos convierte rangos (`4-8 uM`), inecuaciones (`>120 uM`) y `µg/mL -> µM`.
+    En ambos formatos convierte rangos (`4-8 uM`), preserva operadores de censura (`>120 uM`,
+    `<2 uM`) y calcula la masa molecular exacta con modificaciones para `µg/mL -> µM`.
     """
     records: List[WetLabAssayRecord] = []
     warnings: List[str] = []
@@ -390,6 +428,10 @@ def parse_wetlab_assay_csv(
     reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
     if not reader.fieldnames:
         return records, ["No se detectaron encabezados en el CSV."]
+
+    from src.ingest_panel0 import load_monomer_dictionary, parse_modified_sequence_string
+
+    m_dict = load_monomer_dictionary()
 
     norm_headers = {str(h).strip().lower().replace(" ", "_") for h in reader.fieldnames if h is not None}
     is_long_format = bool(
@@ -423,16 +465,35 @@ def parse_wetlab_assay_csv(
             warnings.append(f"Fila {idx}: secuencia vacía; omitida.")
             continue
 
-        can_seq, mod_sig = _extract_sequence_and_mod_signature(raw_seq)
+        try:
+            can_seq_parsed, chem_info = parse_modified_sequence_string(raw_seq, monomer_dict=m_dict)
+            can_seq, mod_sig = _extract_sequence_and_mod_signature(raw_seq)
+            if can_seq_parsed and len(can_seq_parsed) >= 5:
+                can_seq = can_seq_parsed
+            if chem_info.modification_signature:
+                mod_sig = chem_info.modification_signature
+            mw_da = (
+                float(chem_info.exact_mw_atomic)
+                if chem_info.exact_mw_atomic and chem_info.exact_mw_atomic > 0.0
+                else compute_descriptors(can_seq, monomer_dict=m_dict).mw
+            )
+        except Exception:
+            can_seq, mod_sig = _extract_sequence_and_mod_signature(raw_seq)
+            mw_da = compute_descriptors(can_seq, monomer_dict=m_dict).mw if can_seq else 0.0
+
         if len(can_seq) < 5:
             warnings.append(f"Fila {idx}: secuencia canónica demasiado corta ('{raw_seq}'); omitida.")
             continue
 
-        desc = compute_descriptors(can_seq)
-        mw_da = desc.mw
-
         name = _pick(row_norm, ("name", "peptide_name", "peptide", "id")) or f"WetLab_{idx}"
         batch_id = _pick(row_norm, ("batch_id", "batch", "round", "ronda")) or default_batch_id
+        campaign_id = _pick(row_norm, ("campaign_id", "campaign"))
+        seed_id = _pick(row_norm, ("seed_id", "seed", "parent_seed"))
+        round_str = _pick(row_norm, ("round_num", "round_number"))
+        try:
+            round_num = int(re.sub(r"[^0-9]", "", round_str)) if round_str else 0
+        except ValueError:
+            round_num = 0
         target_name = _pick(
             row_norm,
             ("target_name", "target", "organism", "target_organisms", "organisms", "cell_line", "strain", "blanco"),
@@ -447,7 +508,7 @@ def parse_wetlab_assay_csv(
             if raw_val and unit_str and ("ml" not in raw_val.lower() and "um" not in raw_val.lower() and "µm" not in raw_val.lower()):
                 raw_val = f"{raw_val} {unit_str}"
 
-            val_um = _safe_float(raw_val, mw_da=mw_da)
+            val_um, val_op, is_cens = _parse_censored_value(raw_val, mw_da=mw_da)
             if val_um is None:
                 warnings.append(f"Fila {idx} ('{name}' / '{target_name}'): valor numérico vacío o inválido; omitida.")
                 continue
@@ -483,28 +544,34 @@ def parse_wetlab_assay_csv(
                     target_organisms=eff_target,
                     activity_category=cat,
                     notes=notes,
+                    value_operator=val_op,
+                    is_censored=is_cens,
+                    campaign_id=campaign_id,
+                    round_num=round_num,
+                    seed_id=seed_id,
                 )
             )
         else:
-            mic_val = _safe_float(_pick_assay(row_norm, ("mic_um", "reported_mic_um", "mic", "mic_ug_ml")), mw_da=mw_da)
-            ic50_val = _safe_float(
-                _pick_assay(row_norm, ("ic50_um", "ic50_tumor_um", "reported_ic50_um", "ic50", "ic50_ug_ml")),
-                mw_da=mw_da,
+            raw_mic_s = _pick_assay(row_norm, ("mic_um", "reported_mic_um", "mic", "mic_ug_ml"))
+            raw_ic_s = _pick_assay(row_norm, ("ic50_um", "ic50_tumor_um", "reported_ic50_um", "ic50", "ic50_ug_ml"))
+            raw_cc_s = _pick_assay(
+                row_norm,
+                ("cc50_healthy_um", "cc50_pbmcs_um", "pbmcs_cc50_um", "cc50_um", "cc50", "cc50_ug_ml"),
             )
-            cc50_val = _safe_float(
-                _pick_assay(
-                    row_norm,
-                    ("cc50_healthy_um", "cc50_pbmcs_um", "pbmcs_cc50_um", "cc50_um", "cc50", "cc50_ug_ml"),
-                ),
-                mw_da=mw_da,
-            )
-            hc50_val = _safe_float(_pick_assay(row_norm, ("hc50_um", "reported_hc50_um", "hc50", "hc50_ug_ml")), mw_da=mw_da)
+            raw_hc_s = _pick_assay(row_norm, ("hc50_um", "reported_hc50_um", "hc50", "hc50_ug_ml"))
+
+            mic_val, mic_op, mic_c = _parse_censored_value(raw_mic_s, mw_da=mw_da)
+            ic50_val, ic_op, ic_c = _parse_censored_value(raw_ic_s, mw_da=mw_da)
+            cc50_val, cc_op, cc_c = _parse_censored_value(raw_cc_s, mw_da=mw_da)
+            hc50_val, hc_op, hc_c = _parse_censored_value(raw_hc_s, mw_da=mw_da)
 
             if mic_val is None and ic50_val is None and cc50_val is None and hc50_val is None:
                 warnings.append(
                     f"Fila {idx} ('{raw_seq[:12]}...'): sin valores numéricos de MIC, IC50, CC50 ni HC50; importada solo con categoría."
                 )
 
+            primary_op = next((o for v, o in ((mic_val, mic_op), (ic50_val, ic_op), (hc50_val, hc_op), (cc50_val, cc_op)) if v is not None), "=")
+            any_cens = bool(mic_c or ic_c or cc_c or hc_c)
             cat = _infer_category_from_assays(raw_cat, mic_val, ic50_val, hc50_val, cc50_val)
             records.append(
                 WetLabAssayRecord(
@@ -523,6 +590,11 @@ def parse_wetlab_assay_csv(
                     target_organisms=target_name,
                     activity_category=cat,
                     notes=notes,
+                    value_operator=primary_op,
+                    is_censored=any_cens,
+                    campaign_id=campaign_id,
+                    round_num=round_num,
+                    seed_id=seed_id,
                 )
             )
 
@@ -750,14 +822,20 @@ def ingest_wetlab_results_to_vault(
 def apply_wetlab_evidence_to_pool(
     pool_records: Sequence[PeptideRecord],
     assay_records: Sequence[WetLabAssayRecord],
+    filter_cfg: Optional[FilterConfig] = None,
 ) -> int:
     """
     Reconcilia los ensayos *wet-lab* recién ingestados contra los candidatos equivalentes
-    ya presentes en el `peptide_pool` activo, actualizando su referencia experimental y
-    el techo conservador de seguridad (`min(HC50, CC50_PBMCs)`).
+    ya presentes en el `peptide_pool` activo. Preserva un snapshot previo (`prediction_snapshot_pre_wetlab`),
+    actualiza métricas experimentales (`HC50`, `MIC`, `IC50`, `SI`) y recalcula deseabilidad y filtros.
     """
     if not pool_records or not assay_records:
         return 0
+
+    from src.functional_mod2 import apply_viability_filters_to_pool
+
+    cfg = filter_cfg or FilterConfig()
+    mode = getattr(cfg, "targeting_mode", "MIXED_DUAL")
 
     grouped: Dict[Tuple[str, str], List[WetLabAssayRecord]] = {}
     by_seq_only: Dict[str, List[WetLabAssayRecord]] = {}
@@ -771,6 +849,7 @@ def apply_wetlab_evidence_to_pool(
             by_seq_only.setdefault(c_seq, []).append(ar)
 
     updated = 0
+    touched_records: List[PeptideRecord] = []
     for rec in pool_records:
         c_seq = (rec.canonical_sequence or "").strip().upper()
         m_sig = (rec.chem_info.modification_signature or "CANONICAL").strip()
@@ -779,6 +858,18 @@ def apply_wetlab_evidence_to_pool(
             matched = by_seq_only.get(c_seq)
         if not matched:
             continue
+
+        if rec.functional.prediction_snapshot_pre_wetlab is None:
+            rec.functional.prediction_snapshot_pre_wetlab = {
+                "acp_score": rec.functional.acp_score,
+                "amp_ensemble_prob": rec.functional.amp_ensemble_prob,
+                "hc50_um": rec.functional.hc50_um,
+                "estimated_mic_um": rec.functional.estimated_mic_um,
+                "estimated_ic50_um": rec.functional.estimated_ic50_um,
+                "desirability_score": rec.functional.desirability_score,
+                "selectivity_index": rec.functional.selectivity_index,
+                "channel_predictions": dict(rec.functional.channel_predictions),
+            }
 
         mic_vals = [float(a.reported_mic_um) for a in matched if a.reported_mic_um and a.reported_mic_um > 0]
         ic50_vals = [float(a.reported_ic50_um) for a in matched if a.reported_ic50_um and a.reported_ic50_um > 0]
@@ -807,14 +898,27 @@ def apply_wetlab_evidence_to_pool(
         rec.functional.is_experimental_ref = True
         if safety_ceil is not None:
             rec.functional.hc50_um = round(float(safety_ceil), 1)
-        eff_ic50 = gm_ic50 if gm_ic50 is not None else gm_mic
-        if eff_ic50 is not None and eff_ic50 > 0:
-            rec.functional.estimated_ic50_um = round(float(eff_ic50), 2)
-        if rec.functional.estimated_ic50_um > 0:
-            rec.functional.selectivity_index = round(
-                float(rec.functional.hc50_um / rec.functional.estimated_ic50_um), 2
+        if gm_mic is not None and gm_mic > 0:
+            rec.functional.estimated_mic_um = round(float(gm_mic), 2)
+        if gm_ic50 is not None and gm_ic50 > 0:
+            rec.functional.estimated_ic50_um = round(float(gm_ic50), 2)
+
+        eff_pot = (
+            rec.functional.estimated_mic_um
+            if mode == "AMP_FOCUSED"
+            else (
+                rec.functional.estimated_ic50_um
+                if mode == "ACP_FOCUSED"
+                else min(rec.functional.estimated_mic_um, rec.functional.estimated_ic50_um)
             )
+        )
+        if eff_pot > 0:
+            rec.functional.selectivity_index = round(float(rec.functional.hc50_um / eff_pot), 2)
+        touched_records.append(rec)
         updated += 1
+
+    if touched_records:
+        apply_viability_filters_to_pool(touched_records, filter_cfg=cfg)
     return updated
 
 
@@ -925,20 +1029,40 @@ def rank_candidates_active_learning(
         has_conformal = bool(f.plm_model_id) and (f.acp_ci_high > f.acp_ci_low or f.hc50_ci_high > f.hc50_ci_low)
 
         base_d = float(f.conservative_desirability if (has_conformal and f.conservative_desirability > 0) else f.desirability_score)
-        spps_ok = 1.0 if r.developability.spps_difficulty_score <= 60.0 else 0.85
-        viab_bonus = 0.08 if f.passes_exclusion_filters else -0.05
-        exploit = float(np.clip(base_d * spps_ok + viab_bonus, 0.0, 1.0))
+        dev = r.developability
+        dev_mult = 1.0
+        if not dev.developability_pass:
+            dev_mult *= 0.84
+        if dev.max_aggregation_window > 1.0:
+            dev_mult *= 0.88
+        if dev.solubility_score < 0.30:
+            dev_mult *= 0.90
+        if dev.spps_difficulty_score > 60.0:
+            dev_mult *= 0.88
 
+        struct_mult = 1.0
+        has_real_3d = r.helical.structure_3d_is_fallback is False
+        if has_real_3d:
+            if r.helical.mean_plddt_3d is not None and r.helical.mean_plddt_3d < 65.0:
+                struct_mult *= 0.82
+            if r.helical.helix_content_3d_pct is not None and r.helical.helix_content_3d_pct < 35.0:
+                struct_mult *= 0.85
+
+        viab_bonus = 0.08 if f.passes_exclusion_filters else -0.05
+        exploit = float(np.clip(base_d * dev_mult * struct_mult + viab_bonus, 0.0, 1.0))
+
+        disagree_term = 0.25 * min(1.0, float(f.epistemic_disagreement) * 2.5)
         if has_conformal:
             w_acp = max(0.0, (f.acp_ci_high - f.acp_ci_low) / 3.0)
             w_amp = max(0.0, f.amp_ci_high - f.amp_ci_low)
             w_hc = max(0.0, (f.hc50_ci_high - f.hc50_ci_low) / 250.0)
             if targeting_mode == "AMP_FOCUSED":
-                uncert = float(np.clip(0.50 * w_amp + 0.35 * w_hc + 0.15 * w_acp, 0.0, 1.0))
+                base_u = 0.50 * w_amp + 0.35 * w_hc + 0.15 * w_acp
             elif targeting_mode == "ACP_FOCUSED":
-                uncert = float(np.clip(0.50 * w_acp + 0.35 * w_hc + 0.15 * w_amp, 0.0, 1.0))
+                base_u = 0.50 * w_acp + 0.35 * w_hc + 0.15 * w_amp
             else:
-                uncert = float(np.clip(0.35 * w_acp + 0.35 * w_amp + 0.30 * w_hc, 0.0, 1.0))
+                base_u = 0.35 * w_acp + 0.35 * w_amp + 0.30 * w_hc
+            uncert = float(np.clip(0.80 * base_u + disagree_term, 0.0, 1.0))
         else:
             # Incertidumbre proxy cuando aún no se ejecutó Conformal (desacuerdo entre predictores redundantes)
             acp_spread = float(
@@ -947,7 +1071,7 @@ def rank_candidates_active_learning(
             amp_spread = float(
                 np.std([f.amp_probability, f.macrel_amp_prob, f.ampeppy_prob, f.campr4_prob, f.dbaasp_pga_prob])
             )
-            uncert = float(np.clip(2.2 * (acp_spread + amp_spread), 0.05, 0.95))
+            uncert = float(np.clip(2.2 * (acp_spread + amp_spread) + disagree_term, 0.05, 0.95))
 
         ad_stat = str(f.ad_status or "Not Evaluated")
         if ad_stat == "In-Domain":
@@ -965,6 +1089,12 @@ def rank_candidates_active_learning(
             f"Explotación={exploit:.2f}",
             f"Incertidumbre={uncert:.2f}",
             f"AD={ad_stat}",
+            "Dev=OK" if dev.developability_pass else "Dev=Alerta",
+            (
+                f"3D=pLDDT {r.helical.mean_plddt_3d:.0f}"
+                if (has_real_3d and r.helical.mean_plddt_3d is not None)
+                else "3D=Pendiente"
+            ),
         ]
         if not has_conformal:
             reasons.append("Sin Conformal (usar Módulo 2 PLM para mayor precisión)")
@@ -1084,7 +1214,8 @@ def suggest_bayesian_descriptor_targets(
 
     X_raw = vault_df[cols].fillna(0.0).to_numpy(dtype=float)
     y_pot = np.zeros(len(vault_df), dtype=float)
-    y_hc50 = np.zeros(len(vault_df), dtype=float)
+    y_hc50 = np.full(len(vault_df), np.nan, dtype=float)
+    hc50_mask = np.zeros(len(vault_df), dtype=bool)
     n_wetlab = 0
 
     for i, (_, row) in enumerate(vault_df.iterrows()):
@@ -1115,25 +1246,33 @@ def suggest_bayesian_descriptor_targets(
                 base_p = float(0.40 * base_p + 0.60 * float(np.mean(vals)))
 
         y_pot[i] = base_p
-        if hc50 is not None:
+        if hc50 is not None and hc50 > 0:
             y_hc50[i] = float(np.clip(hc50, 10.0, 420.0))
-        else:
-            y_hc50[i] = 35.0 if cat == "Hemolytic/Toxic" else 170.0
+            hc50_mask[i] = True
+        elif cat == "Hemolytic/Toxic":
+            y_hc50[i] = 35.0
+            hc50_mask[i] = True
 
     scaler = StandardScaler()
     X_scaled = scaler.fit_transform(X_raw)
 
     # Dar más peso a ensayos WetLab reales del propio laboratorio en el ajuste sustituto
     sample_weights = np.array(
-        [2.5 if str(s).lower().startswith("wetlab") else 1.0 for s in vault_df["source_db"]],
+        [5.0 if str(s).lower().startswith("wetlab") else 1.0 for s in vault_df["source_db"]],
         dtype=float,
     )
 
     rf_pot = RandomForestRegressor(n_estimators=60, max_depth=6, random_state=random_seed)
     rf_pot.fit(X_scaled, y_pot, sample_weight=sample_weights)
 
-    rf_hc = RandomForestRegressor(n_estimators=60, max_depth=6, random_state=random_seed)
-    rf_hc.fit(X_scaled, np.log1p(y_hc50), sample_weight=sample_weights)
+    rf_hc: Optional[RandomForestRegressor] = None
+    if int(np.sum(hc50_mask)) >= 6:
+        rf_hc = RandomForestRegressor(n_estimators=60, max_depth=6, random_state=random_seed)
+        rf_hc.fit(
+            X_scaled[hc50_mask],
+            np.log1p(y_hc50[hc50_mask]),
+            sample_weight=sample_weights[hc50_mask],
+        )
 
     nn_ad = NearestNeighbors(n_neighbors=min(5, len(X_scaled)), metric="euclidean")
     nn_ad.fit(X_scaled)
@@ -1153,7 +1292,13 @@ def suggest_bayesian_descriptor_targets(
         x_arr = np.array([[vec_dict[c] for c in cols]], dtype=float)
         x_s = scaler.transform(x_arr)
         pot = float(np.clip(rf_pot.predict(x_s)[0], 0.0, 1.0))
-        hc = float(np.clip(math.expm1(float(rf_hc.predict(x_s)[0])), 10.0, 420.0))
+        if rf_hc is not None:
+            hc = float(np.clip(math.expm1(float(rf_hc.predict(x_s)[0])), 10.0, 420.0))
+        else:
+            # Respaldo biofísico sin etiquetas sintéticas cuando no hay suficientes HC50 medidos
+            hr_v = float(vec_dict.get("hydrophobic_ratio", 0.44))
+            bom_v = float(vec_dict.get("boman_index", 0.2))
+            hc = float(np.clip(240.0 - 420.0 * max(-0.08, hr_v - 0.40) + min(40.0, bom_v * 35.0), 15.0, 350.0))
         dists, _ = nn_ad.kneighbors(x_s, n_neighbors=min(3, len(X_scaled)))
         mean_d = float(np.mean(dists))
         ad_supp = float(np.clip(1.0 - mean_d / max(1.0, 2.0 * ref_d), 0.0, 1.0))

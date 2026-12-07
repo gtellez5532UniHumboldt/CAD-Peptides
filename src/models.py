@@ -193,6 +193,14 @@ class FunctionalPrediction:
     ad_status: str = "Not_Evaluated"  # 'In-Domain', 'Borderline', 'Out-of-Domain', 'Not_Evaluated'
     plm_model_id: str = ""
     conservative_desirability: float = 0.0
+    # Fase 4 (Depuración multi-fidelidad y calibración por familia)
+    channel_predictions: Dict[str, float] = field(default_factory=dict)
+    estimated_mic_um: float = 15.0
+    epistemic_disagreement: float = 0.0
+    chemistry_gap_flags: List[str] = field(default_factory=list)
+    calibrated_by_family_id: str = ""
+    family_calibration_deltas: Dict[str, float] = field(default_factory=dict)
+    prediction_snapshot_pre_wetlab: Optional[Dict[str, Any]] = None
 
 
 @dataclass
@@ -486,6 +494,10 @@ class PeptideRecord:
             "hc50_ci_low": round(self.functional.hc50_ci_low, 1),
             "hc50_ci_high": round(self.functional.hc50_ci_high, 1),
             "conservative_desirability": round(self.functional.conservative_desirability, 3),
+            "estimated_mic_um": round(self.functional.estimated_mic_um, 2),
+            "epistemic_disagreement": round(self.functional.epistemic_disagreement, 3),
+            "calibrated_by_family_id": self.functional.calibrated_by_family_id,
+            "chemistry_gap_count": len(self.functional.chemistry_gap_flags),
             "locked_positions": (
                 ",".join(map(str, sorted(self.locked_positions)))
                 if self.locked_positions
