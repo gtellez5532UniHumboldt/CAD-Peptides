@@ -52,6 +52,7 @@ pages = [
     st.Page("ui/pages/m3_database.py", title="Módulo 3: Bases y Topología", icon="🌐", url_path="mod3"),
     st.Page("ui/pages/p4_mutator.py", title="Panel 4: Mutador", icon="🧬", url_path="panel4"),
     st.Page("ui/pages/p5_validation.py", title="Panel 5: 3D y Wet-Lab", icon="🔬", url_path="panel5"),
+    st.Page("ui/pages/p6_autopilot.py", title="Autopilot DBTL", icon="🤖", url_path="autopilot"),
     st.Page("ui/pages/manual.py", title="Manual", icon="📖", url_path="manual"),
 ]
 
