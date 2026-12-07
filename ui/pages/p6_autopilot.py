@@ -315,10 +315,17 @@ with tab_run:
 
         d_rep = last_res.diagnosis
         st.markdown("**Diagnóstico de la Semilla y Cuellos de Botella**")
+        st.caption("Severidad de cuello de botella: `0.00` = Óptimo (sin problema) → `1.00` = Crítico.")
         b_items = list(d_rep.bottlenecks.items())
         b_cols = st.columns(len(b_items))
         for col_b, (bk, bval) in zip(b_cols, b_items):
-            col_b.metric(bk.replace("_", " ").title(), f"{bval:.2f}")
+            if bval < 0.20:
+                d_txt, d_col = "OK", "off"
+            elif bval < 0.50:
+                d_txt, d_col = "Atención", "normal"
+            else:
+                d_txt, d_col = "Crítico", "inverse"
+            col_b.metric(bk.replace("_", " ").title(), f"{bval:.2f}", delta=d_txt, delta_color=d_col)
         st.info("Acciones activadas: " + " | ".join(d_rep.planned_actions))
 
         snap_json_p = last_res.exported_files.get("prediction_snapshot_json")
@@ -335,11 +342,17 @@ with tab_run:
                         "Mutaciones": r["mutations_from_seed"] or "-",
                         "Est. MIC (µM)": r["estimated_mic_um"],
                         "HC50 (µM)": r["hc50_um"],
+                        "Tox+Hemo": r["tox_hemo_sum"],
                         "Est. IC50 ACP (µM)": r["estimated_ic50_um"],
                         "SI": r["selectivity_index"],
-                        "Deseabilidad": r["conservative_desirability"],
+                        "Deseabilidad": r["desirability_score"],
+                        "Des. Cons.": r["conservative_desirability"],
                         "AD": r["ad_status"],
-                        "pLDDT 3D": r["mean_plddt_3d"],
+                        "pLDDT 3D": (
+                            f"{r['mean_plddt_3d']:.1f}"
+                            if r.get("mean_plddt_3d") is not None
+                            else ("Idealizado 3D" if r.get("structure_3d_is_fallback") else "Sin 3D")
+                        ),
                         "Brechas Químicas": "; ".join(r["chemistry_gap_flags"]) or "Ninguna",
                     }
                     for r in snap_rows

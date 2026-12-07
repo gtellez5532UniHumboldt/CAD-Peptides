@@ -1241,11 +1241,10 @@ def fuse_functional_predictions(
         f.acp_ensemble_prob = round(float(ch["plm_acp"]), 3)
         f.acp_score = round(float(np.clip(ch["plm_acp"] * 3.01, 0.15, 3.00)), 3)
 
-    # 3. Consolidar Toxicidad y Hemólisis / HC50
-    if "toxinpred3_tox" in ch:
-        f.toxicity_prob = round(float(ch["toxinpred3_tox"]), 3)
-    elif "pyampa_tox" in ch:
-        f.toxicity_prob = round(float(ch["pyampa_tox"]), 3)
+    # 3. Consolidar Toxicidad (consenso multi-modelo real) y Hemólisis / HC50
+    pub_tox_vals = [ch[k] for k in ("toxinpred3_tox", "pyampa_tox", "mtl_tox") if k in ch]
+    if pub_tox_vals:
+        f.toxicity_prob = round(float(np.mean(pub_tox_vals)), 3)
     elif "plm_tox" in ch:
         f.toxicity_prob = round(float(ch["plm_tox"]), 3)
 
@@ -1285,18 +1284,29 @@ def fuse_functional_predictions(
         spread_sources.append(
             min(0.40, abs(math.log10(max(1.0, ch["hemopi2_hc50"])) - math.log10(max(1.0, ch["plm_hc50"]))) * 0.4)
         )
+    if len(pub_tox_vals) >= 2:
+        spread_sources.append(float(np.std(pub_tox_vals)))
     f.epistemic_disagreement = round(float(np.mean(spread_sources)), 4) if spread_sources else 0.0
 
-    # 5. Recentración Conformal consistente sobre el punto fusionado
-    has_plm_widths = bool(f.plm_model_id) and ("plm_half_hc50_low" in ch or f.hc50_ci_low > 0.0)
-    if has_plm_widths and "plm_half_hc50_low" in ch:
+    # 5. Recentración Conformal consistente sobre el punto fusionado (escala multiplicativa en HC50)
+    has_plm_widths = bool(f.plm_model_id) and (
+        "plm_ratio_hc50_low" in ch or "plm_half_hc50_low" in ch or f.hc50_ci_low > 0.0
+    )
+    if has_plm_widths and ("plm_ratio_hc50_low" in ch or "plm_half_hc50_low" in ch):
         f.acp_ci_low = round(float(np.clip(f.acp_score - ch.get("plm_half_acp_score", 0.3), 0.0, 3.0)), 3)
         f.acp_ci_high = round(float(np.clip(f.acp_score + ch.get("plm_half_acp_score_hi", 0.3), f.acp_ci_low, 3.0)), 3)
         f.amp_ci_low = round(float(np.clip(f.amp_ensemble_prob - ch.get("plm_half_amp", 0.15), 0.0, 1.0)), 3)
         f.amp_ci_high = round(float(np.clip(f.amp_ensemble_prob + ch.get("plm_half_amp_hi", 0.15), f.amp_ci_low, 1.0)), 3)
         f.tox_ci_high = round(float(np.clip(f.toxicity_prob + ch.get("plm_half_tox", 0.15), f.toxicity_prob, 1.0)), 3)
-        f.hc50_ci_low = round(float(np.clip(f.hc50_um - ch.get("plm_half_hc50_low", 40.0), 5.0, f.hc50_um)), 1)
-        f.hc50_ci_high = round(float(max(f.hc50_um, f.hc50_um + ch.get("plm_half_hc50_high", 80.0))), 1)
+        if "plm_ratio_hc50_low" in ch:
+            f.hc50_ci_low = round(float(np.clip(f.hc50_um * ch["plm_ratio_hc50_low"], 5.0, f.hc50_um)), 1)
+            f.hc50_ci_high = round(
+                float(np.clip(f.hc50_um * ch.get("plm_ratio_hc50_high", 1.8), f.hc50_um, 500.0)),
+                1,
+            )
+        else:
+            f.hc50_ci_low = round(float(np.clip(f.hc50_um - ch.get("plm_half_hc50_low", 40.0), 5.0, f.hc50_um)), 1)
+            f.hc50_ci_high = round(float(max(f.hc50_um, f.hc50_um + ch.get("plm_half_hc50_high", 80.0))), 1)
 
     # 6. Calibración por familia (si se provee)
     if family_calibrator is not None and getattr(family_calibrator, "is_fitted", False):
@@ -1412,6 +1422,8 @@ def apply_conformal_plm_result_to_record(
     f.channel_predictions["plm_half_tox"] = round(max(0.0, tox_ci_high_val - tox_prob_cal), 4)
     f.channel_predictions["plm_half_hc50_low"] = round(max(0.0, hc50_cal - hc50_ci_low_val), 2)
     f.channel_predictions["plm_half_hc50_high"] = round(max(0.0, hc50_ci_high_val - hc50_cal), 2)
+    f.channel_predictions["plm_ratio_hc50_low"] = round(float(np.clip(hc50_ci_low_val / max(1.0, hc50_cal), 0.08, 1.0)), 4)
+    f.channel_predictions["plm_ratio_hc50_high"] = round(float(np.clip(hc50_ci_high_val / max(1.0, hc50_cal), 1.0, 5.0)), 4)
 
     f.conformal_alpha = float(conf_res.conformal_alpha)
     f.ad_distance = float(conf_res.ad_distance)

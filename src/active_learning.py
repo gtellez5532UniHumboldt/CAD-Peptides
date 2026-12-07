@@ -1028,7 +1028,10 @@ def rank_candidates_active_learning(
         f = r.functional
         has_conformal = bool(f.plm_model_id) and (f.acp_ci_high > f.acp_ci_low or f.hc50_ci_high > f.hc50_ci_low)
 
-        base_d = float(f.conservative_desirability if (has_conformal and f.conservative_desirability > 0) else f.desirability_score)
+        if has_conformal and f.conservative_desirability > 0:
+            base_d = float(0.65 * f.desirability_score + 0.35 * f.conservative_desirability)
+        else:
+            base_d = float(f.desirability_score)
         dev = r.developability
         dev_mult = 1.0
         if not dev.developability_pass:

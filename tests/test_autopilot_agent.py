@@ -60,6 +60,8 @@ def test_autopilot_respects_chemical_checkboxes_locks_and_exports_bundle(tmp_pat
     assert "EXPLORE_UNCERTAIN" in roles
 
     for m in res.batch_members:
+        assert m.structure_3d_summary is not None
+        assert m.record.helical.hydrophobic_moment_3d is not None
         if m.role != "SEED_CONTROL":
             assert 1 <= m.hamming_to_seed <= 4
             for pos1 in locked:

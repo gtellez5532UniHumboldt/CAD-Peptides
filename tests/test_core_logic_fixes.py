@@ -112,6 +112,58 @@ def test_m2_multifidelity_fusion_preserves_channels_and_does_not_overwrite_conse
     )
 
 
+def test_log_ratio_hc50_recentering_and_multimodel_tox_consensus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rec = _make_record("GFLKAIKHVGKAVGKAALKAVKK", name="RatioToxTest")
+    cfg = FilterConfig(targeting_mode="AMP_FOCUSED")
+
+    # PLM predice 420 uM con cota inferior 140 uM (razón 1/3)
+    conf = ConformalPredictionResult(
+        acp_prob=0.85,
+        acp_ci_low=0.70,
+        acp_ci_high=0.95,
+        amp_prob=0.88,
+        amp_ci_low=0.72,
+        amp_ci_high=0.96,
+        tox_prob=0.04,
+        tox_ci_high=0.22,
+        hc50_um=420.0,
+        hc50_ci_low=140.0,
+        hc50_ci_high=480.0,
+        ad_distance=0.05,
+        ad_status="In-Domain",
+        embedding_backend="ESM-2-Mock",
+        model_summary="MockPLM",
+    )
+    apply_conformal_plm_result_to_record(rec, conf, filter_cfg=cfg)
+
+    fake_status = {
+        k: {"external_installed": True, "has_external_adapter": True, "is_heuristic_only": False, "active_backend": "Mock"}
+        for k in ("mtl_acp", "macrel", "ampeppy", "pyampa", "toxinpred3", "hemopi2", "anticp2")
+    }
+    monkeypatch.setattr("src.functional_mod2.get_connectors_status", lambda: fake_status)
+    monkeypatch.setattr("src.functional_mod2.run_mtl_acp_batch", lambda seqs, use_cache=True: {seqs[0]: {"acp_prob": 0.86, "acp_main_prob": 0.88, "acp_alt_prob": 0.84, "tox_prob": 0.04}})
+    monkeypatch.setattr("src.functional_mod2.run_macrel_batch", lambda seqs, use_cache=True: {seqs[0]: {"amp_prob": 0.85, "hemo_prob": 0.12}})
+    monkeypatch.setattr("src.functional_mod2.run_ampeppy_batch", lambda seqs, use_cache=True: {seqs[0]: 0.90})
+    monkeypatch.setattr("src.functional_mod2.run_pyampa_batch", lambda seqs, use_cache=True: {seqs[0]: {"amp_prob": 0.92, "cpp_prob": 0.5, "tox_prob": 0.04, "strain_activities": {"E. coli": 0.91}}})
+    monkeypatch.setattr("src.functional_mod2.run_toxinpred3_sidecar_batch", lambda seqs, use_cache=True: {seqs[0]: 0.72})
+    monkeypatch.setattr("src.functional_mod2.run_hemopi2_batch", lambda seqs, use_cache=True: {seqs[0]: {"hemo_prob": 0.23, "hc50_um": 220.0}})
+    monkeypatch.setattr("src.functional_mod2.run_anticp2_batch", lambda seqs: {})
+
+    evaluate_pool_with_external_predictors([rec], filter_cfg=cfg, use_cache=True)
+
+    # 1. Recentración multiplicativa: ~220 * (140/420) ≈ 73.3 uM (NO colapsar a 5.0)
+    assert rec.functional.hc50_ci_low == pytest.approx(220.0 * (140.0 / 420.0), abs=2.5)
+    assert rec.functional.hc50_ci_low > 60.0
+
+    # 2. Consenso multi-modelo de toxicidad: mean(0.72, 0.04, 0.04) ≈ 0.267 (NO 0.72)
+    assert rec.functional.toxicity_prob == pytest.approx((0.72 + 0.04 + 0.04) / 3.0, abs=0.01)
+    assert rec.functional.epistemic_disagreement > 0.10
+    assert rec.functional.desirability_score > 0.65
+    assert rec.functional.conservative_desirability > 0.08
+
+
 def test_wetlab_censored_operators_and_modified_mw_conversion() -> None:
     csv_text = (
         "campaign_id,round_num,batch_id,name,raw_sequence,assay_type,target_name,value,unit,notes\n"

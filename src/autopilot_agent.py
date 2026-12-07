@@ -322,16 +322,11 @@ def diagnose_seed_bottlenecks(
     low_muh = float(np.clip((0.55 - h.mu_h) / 0.35, 0.0, 1.0))
     agg_hot = float(np.clip((dev.max_aggregation_window - 0.70) / 0.70, 0.0, 1.0))
     hl_min = f.half_life_min or d.half_life_min
-    prot_vuln = float(
-        np.clip(
-            max(
-                (12.0 - hl_min) / 12.0,
-                (dev.proteolysis_density_per_10aa - 2.0) / 3.0,
-            ),
-            0.0,
-            1.0,
-        )
+    hl_risk = float(np.clip((15.0 - hl_min) / 15.0, 0.0, 1.0))
+    dens_risk = float(np.clip((dev.proteolysis_density_per_10aa - 3.2) / 3.5, 0.0, 1.0)) * (
+        1.0 - dev.proteolysis_protection_pct / 100.0
     )
+    prot_vuln = float(np.clip(max(hl_risk, 0.60 * hl_risk + 0.40 * dens_risk), 0.0, 1.0))
     ood_risk = 1.0 if f.ad_status == "Out-of-Domain" else (0.4 if f.ad_status == "Borderline" else 0.0)
 
     bottlenecks = {
@@ -676,11 +671,13 @@ def _run_multifidelity_funnel(
         except Exception as exc:
             warnings.append(f"Conformal PLM omitido en embudo: {exc}")
 
-    # Ordenar y seleccionar Top-20 para modelos publicados (preservando mezcla de explotación + desacuerdo)
-    top_l2_cands = sorted(
-        top_l1,
-        key=lambda r: -(r.functional.conservative_desirability or r.functional.desirability_score),
-    )[:20]
+    # Ordenar y seleccionar Top-20 para modelos publicados
+    def _funnel_rank_key(r: PeptideRecord) -> float:
+        d_nom = float(r.functional.desirability_score)
+        d_con = float(r.functional.conservative_desirability or d_nom)
+        return -(0.65 * d_nom + 0.35 * d_con)
+
+    top_l2_cands = sorted(top_l1, key=_funnel_rank_key)[:20]
 
     # Nivel 3: Modelos Publicados Locales + Fusión + Calibrador de Familia
     stage3_pool = [seed_record] + top_l2_cands
@@ -707,10 +704,7 @@ def _run_multifidelity_funnel(
                 )
 
     # Top-12 para validación 3D
-    top_l3_cands = sorted(
-        top_l2_cands,
-        key=lambda r: -(r.functional.conservative_desirability or r.functional.desirability_score),
-    )[:12]
+    top_l3_cands = sorted(top_l2_cands, key=_funnel_rank_key)[:12]
 
     # Nivel 4: Validación estructural 3D Top-12 + semilla
     if config.enable_3d_validation:
@@ -1188,6 +1182,22 @@ def run_autopilot_round(
         reports_3d=reports_3d,
         plm_engine=plm_engine,
     )
+    # Garantizar validación 3D en 100% de los miembros finales del lote (incl. EXPLORE_UNCERTAIN)
+    if config.enable_3d_validation:
+        for m in batch_members:
+            if m.record.id not in reports_3d:
+                try:
+                    rep = predict_structure_3d(
+                        record=m.record,
+                        backend=config.structure_3d_backend,
+                        allow_network=(config.structure_3d_backend == "auto"),
+                    )
+                except Exception as exc:
+                    warnings.append(f"Plegamiento 3D falló para {m.record.name} ({exc}); usando idealizado.")
+                    rep = predict_structure_3d(record=m.record, backend="idealized", allow_network=False)
+                attach_structure_3d_to_record(m.record, rep)
+                reports_3d[m.record.id] = rep
+                m.structure_3d_summary = rep.to_summary_dict()
     timings["stage3_batch_compose"] = round(time.perf_counter() - t3, 3)
 
     # Etapa 4: Exportación reproducible
