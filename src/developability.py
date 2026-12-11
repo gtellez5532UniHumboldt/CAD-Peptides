@@ -255,14 +255,55 @@ def analyze_intrinsic_solubility(
     return round(float(sol), 3)
 
 
+def _max_consecutive_run(seq: str, target_set: frozenset[str] | set[str]) -> int:
+    max_run = curr_run = 0
+    for aa in seq:
+        curr_run = curr_run + 1 if aa in target_set else 0
+        if curr_run > max_run:
+            max_run = curr_run
+    return max_run
+
+
+def _score_spps_motifs_and_caps(
+    seq: str,
+    n_term_mod: Optional[str],
+    non_natural_positions: Optional[Dict[int, str]],
+) -> Tuple[float, List[str]]:
+    score = 0.0
+    flags: List[str] = []
+    asp_hits = [m for m in ASPARTIMIDE_MOTIFS if m in seq]
+    if asp_hits:
+        score += 15.0 * len(asp_hits)
+        flags.append(f"Riesgo de aspartimida ({', '.join(asp_hits)}) durante desprotección Fmoc")
+
+    n_cys, n_met = seq.count("C"), seq.count("M")
+    if n_cys > 0:
+        score += 12.0 + 4.0 * max(0, n_cys - 1)
+        flags.append(f"Contiene {n_cys} Cys: riesgo de dimerización/oxidación no controlada")
+    if n_met > 0:
+        score += 8.0 * n_met
+        flags.append(f"Contiene {n_met} Met: susceptibilidad a oxidación a sulfóxido (considerar [Nle])")
+    if seq.startswith("Q") and not n_term_mod:
+        score += 10.0
+        flags.append("Gln N-terminal libre: riesgo de ciclación a piroglutamato")
+    if "PP" in seq:
+        score += 10.0
+        flags.append("Motivo PP: acoplamiento estericamente lento y riesgo de dicetopiperazina")
+
+    if non_natural_positions:
+        aib_pos = sorted(pos for pos, mod in non_natural_positions.items() if mod == "Aib")
+        if any(b - a == 1 for a, b in zip(aib_pos, aib_pos[1:], strict=False)):
+            score += 14.0
+            flags.append("Residuos [Aib] adyacentes: requiere doble acoplamiento activado (HATU/HOAt)")
+    return score, flags
+
+
 def analyze_spps_difficulty(
     canonical_sequence: str,
     n_term_mod: Optional[str] = None,
     non_natural_positions: Optional[Dict[int, str]] = None,
 ) -> Tuple[float, List[str]]:
-    """
-    Evalúa la dificultad de síntesis química en fase sólida (Fmoc-SPPS) en escala [0, 100].
-    """
+    """Evalúa la dificultad de síntesis química en fase sólida (Fmoc-SPPS) en escala [0, 100]."""
     seq = canonical_sequence.strip().upper()
     n = len(seq)
     if n == 0:
@@ -270,71 +311,24 @@ def analyze_spps_difficulty(
 
     score = 0.0
     flags: List[str] = []
-
-    # 1. Longitud de cadena
     if n > 30:
         score += min(25.0, (n - 30) * 1.8)
         flags.append(f"Cadena larga ({n} aa > 30 aa): caída acumulada de rendimiento SPPS")
 
-    # 2. Corridas hidrofóbicas consecutivas (>= 5 aa -> agregación en resina)
-    max_hydro_run = 0
-    curr_run = 0
-    for aa in seq:
-        if aa in HYDROPHOBIC_SPPS_SET:
-            curr_run += 1
-            max_hydro_run = max(max_hydro_run, curr_run)
-        else:
-            curr_run = 0
-    if max_hydro_run >= 5:
-        score += 22.0 + (max_hydro_run - 5) * 5.0
-        flags.append(f"Tramo hidrofóbico continuo ({max_hydro_run} aa): riesgo de agregación en resina")
+    max_hydro = _max_consecutive_run(seq, HYDROPHOBIC_SPPS_SET)
+    if max_hydro >= 5:
+        score += 22.0 + (max_hydro - 5) * 5.0
+        flags.append(f"Tramo hidrofóbico continuo ({max_hydro} aa): riesgo de agregación en resina")
 
-    # 3. Tramos beta-ramificados (V, I, T >= 3 consecutivos -> acoplamiento lento)
-    max_beta_run = 0
-    curr_beta = 0
-    for aa in seq:
-        if aa in BETA_BRANCHED_SET:
-            curr_beta += 1
-            max_beta_run = max(max_beta_run, curr_beta)
-        else:
-            curr_beta = 0
-    if max_beta_run >= 3:
-        score += 18.0 + (max_beta_run - 3) * 6.0
-        flags.append(f"Tramo β-ramificado ({max_beta_run} aa V/I/T): acoplamiento estéricamente impedido")
+    max_beta = _max_consecutive_run(seq, BETA_BRANCHED_SET)
+    if max_beta >= 3:
+        score += 18.0 + (max_beta - 3) * 6.0
+        flags.append(f"Tramo β-ramificado ({max_beta} aa V/I/T): acoplamiento estéricamente impedido")
 
-    # 4. Riesgo de formación de aspartimida (DG, DS, DN, DD, DA)
-    asp_hits = [m for m in ASPARTIMIDE_MOTIFS if m in seq]
-    if asp_hits:
-        score += 15.0 * len(asp_hits)
-        flags.append(f"Riesgo de aspartimida ({', '.join(asp_hits)}) durante desprotección Fmoc")
+    motif_score, motif_flags = _score_spps_motifs_and_caps(seq, n_term_mod, non_natural_positions)
+    score += motif_score
+    flags.extend(motif_flags)
 
-    # 5. Oxidación (Met) y disulfuros / tiol libre (Cys)
-    n_cys = seq.count("C")
-    n_met = seq.count("M")
-    if n_cys > 0:
-        score += 12.0 + 4.0 * max(0, n_cys - 1)
-        flags.append(f"Contiene {n_cys} Cys: riesgo de dimerización/oxidación no controlada")
-    if n_met > 0:
-        score += 8.0 * n_met
-        flags.append(f"Contiene {n_met} Met: susceptibilidad a oxidación a sulfóxido (considerar [Nle])")
-
-    # 6. Ciclación N-terminal de Glutamina a ácido piroglutámico (si N-term libre)
-    if seq.startswith("Q") and not n_term_mod:
-        score += 10.0
-        flags.append("Gln N-terminal libre: riesgo de ciclación a piroglutamato")
-
-    # 7. Doble Prolina o Aib-Aib consecutivo (acoplamiento difícil)
-    if "PP" in seq:
-        score += 10.0
-        flags.append("Motivo PP: acoplamiento estericamente lento y riesgo de dicetopiperazina")
-
-    if non_natural_positions:
-        aib_positions = sorted(pos for pos, mod in non_natural_positions.items() if mod == "Aib")
-        if any(b - a == 1 for a, b in zip(aib_positions, aib_positions[1:], strict=False)):
-            score += 14.0
-            flags.append("Residuos [Aib] adyacentes: requiere doble acoplamiento activado (HATU/HOAt)")
-
-    # 8. Contenido hidrofóbico global extremo (> 65%)
     hydro_frac = sum(1 for aa in seq if aa in HYDROPHOBIC_SPPS_SET) / n
     if hydro_frac > 0.65:
         score += 15.0

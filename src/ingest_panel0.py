@@ -311,137 +311,140 @@ def compute_atomic_descriptors(
     return chem_info
 
 
+def _detect_sequence_format(text: str, input_format: str) -> str:
+    fmt = input_format.upper()
+    if fmt != "AUTO":
+        return fmt
+    has_term_cap = bool(
+        re.match(r"^\[?(Ac|For|Myr)\]?\s*-", text, flags=re.IGNORECASE)
+        or re.search(r"-\s*\[?(NH2|OMe|am|amide)\]?$", text, flags=re.IGNORECASE)
+    )
+    has_smiles_syntax = any(sym in text for sym in ("=", "(", ")", "#", "@"))
+    if text.upper().startswith("PEPTIDE") and "{" in text:
+        return "HELM"
+    if has_smiles_syntax and not has_term_cap and not ("[" in text and "]" in text and "-" in text):
+        return "SMILES"
+    if text.count("-") >= 3 and "[" not in text:
+        return "BILN"
+    if "[" in text or "-" in text:
+        return "MOD_INLINE"
+    return "FASTA"
+
+
+def _parse_direct_smiles(text: str) -> ChemicalModInfo:
+    chem_info = ChemicalModInfo(raw_input=text, input_format="SMILES")
+    chem_info.smiles = text
+    chem_info.is_smiles_only = True
+    chem_info.modification_signature = f"SMILES:{hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}"
+    if HAS_RDKIT and Chem is not None:
+        mol = Chem.MolFromSmiles(text)
+        if mol is None:
+            raise ValueError(f"SMILES inválido o no parseable por RDKit: '{text[:80]}'")
+        chem_info.rdkit_available = True
+        chem_info.exact_mw_atomic = float(Descriptors.ExactMolWt(mol))
+        logp, mr = rdMolDescriptors.CalcCrippenDescriptors(mol)
+        chem_info.crippen_logp = float(logp)
+        chem_info.crippen_mr = float(mr)
+        chem_info.tpsa = float(rdMolDescriptors.CalcTPSA(mol))
+        chem_info.fraction_csp3 = float(rdMolDescriptors.CalcFractionCSP3(mol))
+    else:
+        chem_info.rdkit_available = False
+        chem_info.exact_mw_atomic = 0.0
+    chem_info.residue_tokens = []
+    chem_info.biln = ""
+    return chem_info
+
+
+def _extract_terminal_mods(
+    working: str,
+    n_defs: Dict[str, dict],
+    c_defs: Dict[str, dict],
+) -> Tuple[str, Optional[str], Optional[str]]:
+    n_mod: Optional[str] = None
+    c_mod: Optional[str] = None
+    for n_key in n_defs:
+        if re.match(rf"^\[?{re.escape(n_key)}\]?\s*-", working, flags=re.IGNORECASE):
+            n_mod = n_key
+            working = re.sub(rf"^\[?{re.escape(n_key)}\]?\s*-\s*", "", working, flags=re.IGNORECASE)
+            break
+
+    if re.search(r"-\s*\[?(NH2|am|amide)\]?$", working, flags=re.IGNORECASE):
+        c_mod = "NH2"
+        working = re.sub(r"\s*-\s*\[?(NH2|am|amide)\]?$", "", working, flags=re.IGNORECASE)
+    else:
+        for c_key in c_defs:
+            if re.search(rf"-\s*\[?{re.escape(c_key)}\]?$", working, flags=re.IGNORECASE):
+                c_mod = c_key
+                working = re.sub(rf"\s*-\s*\[?{re.escape(c_key)}\]?$", "", working, flags=re.IGNORECASE)
+                break
+    return working, n_mod, c_mod
+
+
+def _tokenize_and_map_residues(
+    working: str,
+    fmt: str,
+    nnaa_defs: Dict[str, dict],
+) -> Tuple[str, List[str], Dict[int, str]]:
+    if fmt in {"BILN", "HELM"} or (working.count("-") >= 2 and "[" not in working):
+        raw_tokens = [p.strip("[] ") for p in working.split("-") if p.strip("[] ")]
+    else:
+        raw_tokens = [
+            (m.group(1).strip() if m.group(1) else m.group(2).upper())
+            for m in re.compile(r"\[([^\]]+)\]|([A-Za-z])").finditer(working)
+        ]
+
+    nnaa_lower = {k.lower(): k for k in nnaa_defs}
+    canonical_chars: List[str] = []
+    display_tokens: List[str] = []
+    non_natural_positions: Dict[int, str] = {}
+
+    for tok in raw_tokens:
+        matched_nnaa = nnaa_lower.get(tok.lower())
+        if matched_nnaa is not None:
+            pos_1 = len(canonical_chars) + 1
+            canonical_chars.append(nnaa_defs[matched_nnaa].get("canonical_aa", "A"))
+            display_tokens.append(f"[{matched_nnaa}]")
+            non_natural_positions[pos_1] = matched_nnaa
+        elif len(tok) == 2 and tok[0].lower() == "d" and tok[1].upper() in STANDARD_AAS:
+            pos_1 = len(canonical_chars) + 1
+            d_key = f"d{tok[1].upper()}"
+            canonical_chars.append(tok[1].upper())
+            display_tokens.append(f"[{d_key}]")
+            non_natural_positions[pos_1] = d_key
+        elif tok.upper() in STANDARD_AAS:
+            canonical_chars.append(tok.upper())
+            display_tokens.append(tok.upper())
+
+    return "".join(canonical_chars), display_tokens, non_natural_positions
+
+
 def parse_modified_sequence_string(
     raw_seq: str,
     input_format: str = "AUTO",
     monomer_dict: Optional[Dict[str, dict]] = None,
 ) -> Tuple[str, ChemicalModInfo]:
-    """
-    Traduce una cadena peptídica en formato FASTA, Sintaxis Abreviada Modificada
-    (ej. 'Ac-GFLK[Orn]IKHVGKAVGKAALKAVKK-NH2'), BILN ('ac-G-F-L-K-Orn-...-nh2'),
-    HELM ('PEPTIDE1{...}$$$$') o SMILES hacia su esqueleto alfa-aminoacídico canónico
-    y su objeto ChemicalModInfo.
-    """
+    """Traduce una secuencia (FASTA, MOD_INLINE, BILN, HELM o SMILES) a esqueleto + ChemicalModInfo."""
     m_dict = monomer_dict or load_monomer_dictionary()
     n_defs = m_dict.get("terminal_modifications", {}).get("n_term", {})
     c_defs = m_dict.get("terminal_modifications", {}).get("c_term", {})
     nnaa_defs = m_dict.get("non_natural_monomers", {})
 
     text = raw_seq.strip()
-    fmt = input_format.upper()
-
-    if fmt == "AUTO":
-        has_term_cap = bool(
-            re.match(r"^\[?(Ac|For|Myr)\]?\s*-", text, flags=re.IGNORECASE)
-            or re.search(r"-\s*\[?(NH2|OMe|am|amide)\]?$", text, flags=re.IGNORECASE)
-        )
-        has_smiles_syntax = any(sym in text for sym in ("=", "(", ")", "#", "@"))
-        if text.upper().startswith("PEPTIDE") and "{" in text:
-            fmt = "HELM"
-        elif has_smiles_syntax and not has_term_cap and not ("[" in text and "]" in text and "-" in text):
-            fmt = "SMILES"
-        elif text.count("-") >= 3 and "[" not in text:
-            fmt = "BILN"
-        elif "[" in text or "-" in text:
-            fmt = "MOD_INLINE"
-        else:
-            fmt = "FASTA"
+    fmt = _detect_sequence_format(text, input_format)
+    if fmt == "SMILES":
+        return "", _parse_direct_smiles(text)
 
     chem_info = ChemicalModInfo(raw_input=text, input_format=fmt)
-
-    # Caso especial: SMILES directo — NUNCA fabricar una secuencia canónica ficticia
-    if fmt == "SMILES":
-        chem_info.smiles = text
-        chem_info.is_smiles_only = True
-        chem_info.modification_signature = f"SMILES:{hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}"
-        if HAS_RDKIT and Chem is not None:
-            mol = Chem.MolFromSmiles(text)
-            if mol is None:
-                raise ValueError(f"SMILES inválido o no parseable por RDKit: '{text[:80]}'")
-            chem_info.rdkit_available = True
-            chem_info.exact_mw_atomic = float(Descriptors.ExactMolWt(mol))
-            logp, mr = rdMolDescriptors.CalcCrippenDescriptors(mol)
-            chem_info.crippen_logp = float(logp)
-            chem_info.crippen_mr = float(mr)
-            chem_info.tpsa = float(rdMolDescriptors.CalcTPSA(mol))
-            chem_info.fraction_csp3 = float(rdMolDescriptors.CalcFractionCSP3(mol))
-        else:
-            # Sin RDKit no se pueden inferir descriptores atómicos fiables desde un SMILES arbitrario
-            chem_info.rdkit_available = False
-            chem_info.exact_mw_atomic = 0.0
-        chem_info.residue_tokens = []
-        chem_info.biln = ""
-        return "", chem_info
-
-    # Extraer interior si es HELM: PEPTIDE1{[Ac].G.F.L.[Orn].[NH2]}$$$$
     working = text
     if fmt == "HELM":
         match = re.search(r"\{([^}]+)\}", working)
         if match:
-            helm_body = match.group(1)
-            working = helm_body.replace(".", "-")
+            working = match.group(1).replace(".", "-")
 
-    # Detectar modificaciones N-terminales (Ac-, For-, Myr-) y C-terminales (-NH2, -OMe, -am)
-    for n_key in n_defs:
-        if re.match(rf"^\[?{re.escape(n_key)}\]?\s*-", working, flags=re.IGNORECASE):
-            chem_info.n_term_mod = n_key
-            working = re.sub(rf"^\[?{re.escape(n_key)}\]?\s*-\s*", "", working, flags=re.IGNORECASE)
-            break
-
-    if re.search(r"-\s*\[?(NH2|am|amide)\]?$", working, flags=re.IGNORECASE):
-        chem_info.c_term_mod = "NH2"
-        working = re.sub(r"\s*-\s*\[?(NH2|am|amide)\]?$", "", working, flags=re.IGNORECASE)
-    else:
-        for c_key in c_defs:
-            if re.search(rf"-\s*\[?{re.escape(c_key)}\]?$", working, flags=re.IGNORECASE):
-                chem_info.c_term_mod = c_key
-                working = re.sub(rf"\s*-\s*\[?{re.escape(c_key)}\]?$", "", working, flags=re.IGNORECASE)
-                break
-
-    # Tokenizar residuos (separados por guiones en BILN/HELM o con corchetes [Orn]/[dK] en MOD_INLINE)
-    raw_tokens: List[str] = []
-    if fmt in {"BILN", "HELM"} or (working.count("-") >= 2 and "[" not in working):
-        parts = [p.strip("[] ") for p in working.split("-") if p.strip("[] ")]
-        raw_tokens = parts
-    else:
-        # Escaneo posicional reconociendo bloques [Token] o letras individuales
-        pattern = re.compile(r"\[([^\]]+)\]|([A-Za-z])")
-        for m in pattern.finditer(working):
-            bracket_tok, letter_tok = m.group(1), m.group(2)
-            if bracket_tok:
-                raw_tokens.append(bracket_tok.strip())
-            elif letter_tok:
-                raw_tokens.append(letter_tok.upper())
-
-    canonical_chars: List[str] = []
-    display_tokens: List[str] = []
-    for tok in raw_tokens:
-        # Buscar coincidencia exacta o case-insensitive en non_natural_monomers
-        matched_nnaa = None
-        for k_nnaa in nnaa_defs:
-            if k_nnaa.lower() == tok.lower():
-                matched_nnaa = k_nnaa
-                break
-
-        if matched_nnaa is not None:
-            pos_1 = len(canonical_chars) + 1
-            can_aa = nnaa_defs[matched_nnaa].get("canonical_aa", "A")
-            canonical_chars.append(can_aa)
-            display_tokens.append(f"[{matched_nnaa}]")
-            chem_info.non_natural_positions[pos_1] = matched_nnaa
-        elif len(tok) == 2 and tok[0].lower() == "d" and tok[1].upper() in STANDARD_AAS:
-            pos_1 = len(canonical_chars) + 1
-            can_aa = tok[1].upper()
-            d_key = f"d{can_aa}"
-            canonical_chars.append(can_aa)
-            display_tokens.append(f"[{d_key}]")
-            chem_info.non_natural_positions[pos_1] = d_key
-        elif tok.upper() in STANDARD_AAS:
-            canonical_chars.append(tok.upper())
-            display_tokens.append(tok.upper())
-
-    canonical_seq = "".join(canonical_chars)
+    working, chem_info.n_term_mod, chem_info.c_term_mod = _extract_terminal_mods(working, n_defs, c_defs)
+    canonical_seq, display_tokens, non_nat = _tokenize_and_map_residues(working, fmt, nnaa_defs)
     chem_info.residue_tokens = display_tokens
+    chem_info.non_natural_positions = non_nat
     chem_info.modification_signature = compute_modification_signature(
         chem_info.n_term_mod, chem_info.c_term_mod, chem_info.non_natural_positions
     )
@@ -449,34 +452,14 @@ def parse_modified_sequence_string(
         t.strip("[]") for t in display_tokens
     ] + ([chem_info.c_term_mod.lower()] if chem_info.c_term_mod else [])
     chem_info.biln = "-".join(biln_parts)
-
     compute_atomic_descriptors(chem_info, canonical_seq, monomer_dict=m_dict)
     return canonical_seq, chem_info
 
 
-def parse_batch_input(
-    raw_text: str,
-    input_format: str = "AUTO",
-    generation: int = 0,
-    origin_module: str = "Panel0_Ingest",
-    monomer_dict: Optional[Dict[str, dict]] = None,
-    errors_out: Optional[List[str]] = None,
-) -> List[PeptideRecord]:
-    """
-    Procesa texto con una o múltiples secuencias (FASTA multi-entrada o lista de líneas
-    con formato 'Nombre: Secuencia' o secuencia directa) y devuelve objetos PeptideRecord
-    enriquecidos con todos los descriptores del Módulo 1.
-    """
-    m_dict = monomer_dict or load_monomer_dictionary()
-    lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-    if not lines:
-        return []
-
+def _extract_batch_entries(lines: List[str]) -> List[Tuple[str, str]]:
     entries: List[Tuple[str, str]] = []
     if any(ln.startswith(">") for ln in lines):
-        curr_name = "Peptide_1"
-        curr_chunks: List[str] = []
-        idx = 1
+        curr_name, curr_chunks, idx = "Peptide_1", [], 1
         for ln in lines:
             if ln.startswith(">"):
                 if curr_chunks:
@@ -489,23 +472,37 @@ def parse_batch_input(
                 curr_chunks.append(ln)
         if curr_chunks:
             entries.append((curr_name, "".join(curr_chunks)))
-    else:
-        for i, ln in enumerate(lines, start=1):
-            if ":" in ln and not ln.upper().startswith("PEPTIDE"):
-                name_part, seq_part = ln.split(":", 1)
-                entries.append((name_part.strip(), seq_part.strip()))
-            elif "\t" in ln or "," in ln:
-                sep = "\t" if "\t" in ln else ","
-                parts = [p.strip() for p in ln.split(sep) if p.strip()]
-                if len(parts) >= 2:
-                    entries.append((parts[0], parts[1]))
-                else:
-                    entries.append((f"Pep_{i}", parts[0]))
-            else:
-                entries.append((f"Pep_{i}", ln))
+        return entries
+
+    for i, ln in enumerate(lines, start=1):
+        if ":" in ln and not ln.upper().startswith("PEPTIDE"):
+            name_part, seq_part = ln.split(":", 1)
+            entries.append((name_part.strip(), seq_part.strip()))
+        elif "\t" in ln or "," in ln:
+            sep = "\t" if "\t" in ln else ","
+            parts = [p.strip() for p in ln.split(sep) if p.strip()]
+            entries.append((parts[0], parts[1]) if len(parts) >= 2 else (f"Pep_{i}", parts[0]))
+        else:
+            entries.append((f"Pep_{i}", ln))
+    return entries
+
+
+def parse_batch_input(
+    raw_text: str,
+    input_format: str = "AUTO",
+    generation: int = 0,
+    origin_module: str = "Panel0_Ingest",
+    monomer_dict: Optional[Dict[str, dict]] = None,
+    errors_out: Optional[List[str]] = None,
+) -> List[PeptideRecord]:
+    """Procesa texto multi-secuencia (FASTA / lista) y devuelve `PeptideRecord` enriquecidos."""
+    m_dict = monomer_dict or load_monomer_dictionary()
+    lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if not lines:
+        return []
 
     records: List[PeptideRecord] = []
-    for name, raw_seq in entries:
+    for name, raw_seq in _extract_batch_entries(lines):
         try:
             canonical_seq, chem_info = parse_modified_sequence_string(
                 raw_seq, input_format=input_format, monomer_dict=m_dict
