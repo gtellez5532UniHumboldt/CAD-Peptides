@@ -100,7 +100,7 @@ def test_wetlab_r1_to_r2_calibration_loocv_and_parallel_acp_activation(tmp_path:
     amp_ep = cal_summary["endpoints"]["amp_mic"]
     assert amp_ep["final_loocv_mae_log10"] < amp_ep["base_loocv_mae_log10"]
 
-    # 3. Correr R2: debe cargar automáticamente family_calibrator.joblib y aplicar ajustes
+    # 3. Correr R2: debe cargar automáticamente family_calibrator.json y aplicar ajustes
     cfg_r2 = AutopilotConfig(
         seed_raw_sequence="GFLKAIKHVGKAVGKAALKAVKK",
         seed_name="Fam_Seed",
@@ -237,7 +237,8 @@ def test_cli_run_campaign_end_to_end(tmp_path: Path) -> None:
     ]
     p2 = subprocess.run(cmd_ing, cwd=str(root_repo), capture_output=True, text=True, check=False)
     assert p2.returncode == 0, p2.stderr
-    assert (c_root / "cli_demo" / "family_calibrator.joblib").exists()
+    assert (c_root / "cli_demo" / "family_calibrator.json").exists()
+    assert (c_root / "cli_demo" / "family_calibrator.json.sha256.json").exists()
 
     cmd_st = [
         sys.executable,

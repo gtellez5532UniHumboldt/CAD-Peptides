@@ -56,7 +56,7 @@ def main() -> int:
                 "\n".join(f">{tag}\n{clean}" for tag, clean in valid_records) + "\n",
                 encoding="utf-8",
             )
-            subprocess.run(
+            subprocess.run(  # noqa: S603  # validated local toxinpred3 CLI, shell=False
                 [str(cli_exe), "-i", str(fa_tmp), "-o", str(csv_tmp), "-m", "1", "-d", "2"],
                 cwd=str(td_p),
                 check=True,

@@ -398,7 +398,7 @@ def _sample_stratified_sequences(
     candidate_seqs: Dict[str, str] = {}
     max_k = min(max_mut, len(sorted_positions))
     per_k_budget = max(14, 120 // max(max_k, 1))
-    det_rng = random.Random(42)
+    det_rng = random.Random(42)  # noqa: S311  # deterministic scientific PRNG
 
     for k_mut in range(1, max_k + 1):
         added_k = 0

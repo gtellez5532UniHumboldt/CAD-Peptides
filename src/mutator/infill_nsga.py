@@ -645,7 +645,7 @@ def _run_pymoo_discrete_nsga(
         return False, backend_used
 
     try:
-        op_rng = random.Random(random_seed + 101)
+        op_rng = random.Random(random_seed + 101)  # noqa: S311  # deterministic scientific PRNG
         pen_f = np.concatenate([[10.0], np.ones(ctx.n_obj - 1, dtype=float)])
         pen_g = np.array([5.0, 5.0], dtype=float)
 
@@ -835,7 +835,7 @@ def _run_native_discrete_nsga(
     random_seed: int,
 ) -> None:
     """Ejecuta el fallback nativo vectorizado por lotes de NSGA-II con cota estricta de lazos."""
-    rng_nat = random.Random(random_seed)
+    rng_nat = random.Random(random_seed)  # noqa: S311  # deterministic scientific PRNG
     pop_vecs: List[np.ndarray] = ctx.build_warm_start_vectors(max(1, pop_size // 3), rng_nat)
     seen_nat: set[str] = {ctx.decode_vec(v)[2] for v in pop_vecs}
     attempts = 0

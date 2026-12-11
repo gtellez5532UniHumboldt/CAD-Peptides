@@ -327,7 +327,7 @@ def run_macrel_batch(
                 fa_lines.append(f">{tag}\n{clean}")
             fa_path.write_text("\n".join(fa_lines) + "\n", encoding="utf-8")
 
-            subprocess.run(
+            subprocess.run(  # noqa: S603  # validated local sidecar executable, shell=False
                 [str(exe), "peptides", "--fasta", str(fa_path), "--output", str(out_dir)],
                 cwd=str(td_p),
                 check=True,
@@ -394,7 +394,7 @@ def run_ampeppy_batch(
                 fa_lines.append(f">{tag}\n{clean}")
             fa_path.write_text("\n".join(fa_lines) + "\n", encoding="utf-8")
 
-            subprocess.run(
+            subprocess.run(  # noqa: S603  # validated local sidecar executable, shell=False
                 [str(exe), "predict", "-m", str(model_path), "-i", str(fa_path), "-o", str(tsv_path)],
                 cwd=str(td_p),
                 check=True,
@@ -459,7 +459,7 @@ def run_toxinpred3_sidecar_batch(
                     fa_lines.append(f">tp_{idx}\n{clean}")
             fa_path.write_text("\n".join(fa_lines) + "\n", encoding="utf-8")
 
-            subprocess.run(
+            subprocess.run(  # noqa: S603  # validated local sidecar runner, shell=False
                 [str(py_exe), str(runner), "--input", str(fa_path), "--output", str(json_path)],
                 cwd=str(td_p),
                 check=True,
@@ -520,7 +520,7 @@ def run_hemopi2_batch(
                     fa_lines.append(f">hp_{idx}\n{clean}")
             fa_path.write_text("\n".join(fa_lines) + "\n", encoding="utf-8")
 
-            subprocess.run(
+            subprocess.run(  # noqa: S603  # validated local sidecar runner, shell=False
                 [str(py_exe), str(runner), "--input", str(fa_path), "--output", str(json_path)],
                 cwd=str(td_p),
                 check=True,
@@ -591,7 +591,7 @@ def run_pyampa_batch(
                     fa_lines.append(f">pa_{idx}\n{clean}")
             fa_path.write_text("\n".join(fa_lines) + "\n", encoding="utf-8")
 
-            subprocess.run(
+            subprocess.run(  # noqa: S603  # validated local sidecar runner, shell=False
                 [
                     str(py_exe),
                     str(runner),

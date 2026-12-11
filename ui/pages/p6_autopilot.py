@@ -23,7 +23,7 @@ from src.autopilot_agent import (
 from src.ingest_panel0 import deduplicate_records_by_chemistry, parse_modified_sequence_string
 from src.ml_predictors_mod2 import DEFAULT_MODEL_PATH, ConformalPLMPredictorSuite
 from src.structure_3d import HAS_LOCAL_ESMFOLD
-from src.wetlab_calibration import FamilyCalibrator, ingest_campaign_wetlab_results
+from src.wetlab_calibration import FamilyCalibrator, ingest_campaign_wetlab_results, resolve_campaign_calibrator_path
 from ui.components import style_numeric_dataframe
 from ui.state import (
     ensure_generation_active,
@@ -89,20 +89,21 @@ with tab_run:
             )
 
     if selected_existing_camp and selected_existing_camp.get("has_calibrator"):
-        cal_file = Path(selected_existing_camp["campaign_dir"]) / "family_calibrator.joblib"
-        try:
-            cal_preview = FamilyCalibrator.load(cal_file)
-            c_sum = cal_preview.get_summary_dict()
-            ep_msgs = [
-                f"**{ep}**: {st_d.get('status_message', '')}"
-                for ep, st_d in c_sum.get("endpoints", {}).items()
-            ]
-            st.success(
-                f"Calibrador de familia activo para `{default_campaign_id}` (Rondas ajustadas: "
-                f"{c_sum.get('fitted_rounds', [])}).\n\n" + " | ".join(ep_msgs)
-            )
-        except Exception as exc:
-            st.warning(f"No se pudo previsualizar calibrador previo: {exc}")
+        cal_file = resolve_campaign_calibrator_path(Path(selected_existing_camp["campaign_dir"]))
+        if cal_file is not None:
+            try:
+                cal_preview = FamilyCalibrator.load(cal_file)
+                c_sum = cal_preview.get_summary_dict()
+                ep_msgs = [
+                    f"**{ep}**: {st_d.get('status_message', '')}"
+                    for ep, st_d in c_sum.get("endpoints", {}).items()
+                ]
+                st.success(
+                    f"Calibrador de familia activo para `{default_campaign_id}` (Rondas ajustadas: "
+                    f"{c_sum.get('fitted_rounds', [])}).\n\n" + " | ".join(ep_msgs)
+                )
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                st.warning(f"No se pudo previsualizar calibrador previo: {exc}")
 
     # Selección de secuencia semilla
     seed_src_col1, seed_src_col2 = st.columns([1.0, 1.5])

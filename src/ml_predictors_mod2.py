@@ -20,13 +20,13 @@ Implementa la Fase 2 del plan de rediseño:
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import joblib
 import numpy as np
 import pandas as pd
 from sklearn.decomposition import PCA
@@ -50,8 +50,12 @@ from src.embeddings_plm import (
     compute_rdkit_morgan_fingerprint,
     get_default_plm_engine,
 )
+from src.exceptions import ArtifactIntegrityError
 from src.ingest_panel0 import build_peptide_smiles, load_monomer_dictionary
 from src.models import HelicalVectorResult, PhysicochemicalDescriptors
+from src.storage.artifacts import load_verified_joblib, save_verified_joblib
+
+logger = logging.getLogger(__name__)
 
 try:
     import lightgbm as lgb  # type: ignore
@@ -886,20 +890,40 @@ class ConformalPLMPredictorSuite:
 
     def save(self, path: Optional[Path] = None) -> Path:
         out_path = Path(path) if path else DEFAULT_MODEL_PATH
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        joblib.dump(self, out_path)
-        return out_path
+        return save_verified_joblib(
+            self,
+            out_path,
+            artifact_type="plm_conformal_suite",
+            schema_version=1,
+            extra_metadata={
+                "n_total": int(self.metadata.get("n_total", 0)),
+                "n_clusters": int(self.metadata.get("n_clusters", 0)),
+            },
+        )
 
     @classmethod
-    def load(cls, path: Optional[Path] = None) -> Optional["ConformalPLMPredictorSuite"]:
+    def load(
+        cls,
+        path: Optional[Path] = None,
+        *,
+        require_manifest: bool = False,
+    ) -> Optional["ConformalPLMPredictorSuite"]:
         in_path = Path(path) if path else DEFAULT_MODEL_PATH
         if not in_path.exists():
             return None
         try:
-            obj = joblib.load(in_path)
+            obj = load_verified_joblib(
+                in_path,
+                expected_type="plm_conformal_suite",
+                expected_cls=cls,
+                require_manifest=require_manifest,
+            )
             if isinstance(obj, cls) and obj.is_fitted:
                 return obj
-        except Exception:
+        except ArtifactIntegrityError:
+            raise
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            logger.warning("No se pudo cargar ConformalPLMPredictorSuite desde %s: %s", in_path, exc)
             return None
         return None
 

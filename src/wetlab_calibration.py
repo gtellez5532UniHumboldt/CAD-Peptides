@@ -26,7 +26,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import joblib
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
@@ -42,10 +41,33 @@ from src.active_learning import (
     parse_wetlab_assay_csv,
 )
 from src.database_mod3 import PeptideVaultDB
+from src.exceptions import ArtifactIntegrityError
 from src.functional_mod2 import _select_effective_potency_um
 from src.models import PeptideRecord
+from src.storage.artifacts import (
+    load_verified_joblib,
+    save_verified_joblib,
+    verify_artifact_manifest,
+    write_artifact_manifest,
+)
 
 logger = logging.getLogger(__name__)
+
+FAMILY_CALIBRATOR_SCHEMA_VERSION = 1
+DEFAULT_CALIBRATOR_FILENAME = "family_calibrator.json"
+LEGACY_CALIBRATOR_FILENAME = "family_calibrator.joblib"
+
+
+def resolve_campaign_calibrator_path(campaign_dir: Path) -> Optional[Path]:
+    """Resuelve el artefacto del calibrador priorizando JSON verificado sobre `.joblib` legado."""
+    c_dir = Path(campaign_dir)
+    json_path = c_dir / DEFAULT_CALIBRATOR_FILENAME
+    if json_path.exists():
+        return json_path
+    legacy_path = c_dir / LEGACY_CALIBRATOR_FILENAME
+    if legacy_path.exists():
+        return legacy_path
+    return None
 
 
 # Canales crudos por endpoint almacenados en `FunctionalPrediction.channel_predictions`
@@ -209,6 +231,105 @@ class EndpointCalibrationState:
             "local_conformal_q_log10": self.local_conformal_q_log10,
             "status_message": self.status_message,
         }
+
+    def to_serialized_dict(self) -> Dict[str, Any]:
+        """Serializa el estado completo (incluyendo `StandardScaler` + `Ridge`) a JSON puro sin pickle."""
+        scaler_dict: Optional[Dict[str, Any]] = None
+        if self.delta_scaler is not None and hasattr(self.delta_scaler, "mean_"):
+            n_seen = getattr(self.delta_scaler, "n_samples_seen_", 0)
+            scaler_dict = {
+                "mean_": [float(x) for x in np.asarray(self.delta_scaler.mean_, dtype=float).tolist()],
+                "scale_": [float(x) for x in np.asarray(self.delta_scaler.scale_, dtype=float).tolist()],
+                "var_": [float(x) for x in np.asarray(self.delta_scaler.var_, dtype=float).tolist()],
+                "n_features_in_": int(getattr(self.delta_scaler, "n_features_in_", len(self.delta_scaler.mean_))),
+                "n_samples_seen_": (
+                    [int(x) for x in n_seen.tolist()]
+                    if isinstance(n_seen, np.ndarray)
+                    else int(n_seen)
+                ),
+            }
+
+        ridge_dict: Optional[Dict[str, Any]] = None
+        if self.delta_ridge is not None and hasattr(self.delta_ridge, "coef_"):
+            intercept_val = self.delta_ridge.intercept_
+            if isinstance(intercept_val, np.ndarray):
+                intercept_out: Any = [float(x) for x in intercept_val.tolist()]
+            else:
+                intercept_out = float(intercept_val)
+            ridge_dict = {
+                "coef_": [float(x) for x in np.asarray(self.delta_ridge.coef_, dtype=float).tolist()],
+                "intercept_": intercept_out,
+                "alpha": float(getattr(self.delta_ridge, "alpha", self.ridge_alpha)),
+                "n_features_in_": int(getattr(self.delta_ridge, "n_features_in_", len(self.delta_ridge.coef_))),
+            }
+
+        return {
+            "endpoint": self.endpoint,
+            "n_samples": int(self.n_samples),
+            "channel_names": list(self.channel_names),
+            "channel_weights": [float(w) for w in self.channel_weights],
+            "bias_log10": float(self.bias_log10),
+            "level1_active": bool(self.level1_active),
+            "level2_active": bool(self.level2_active),
+            "ridge_alpha": float(self.ridge_alpha),
+            "delta_scaler": scaler_dict,
+            "delta_ridge": ridge_dict,
+            "base_loocv_mae_log10": self.base_loocv_mae_log10,
+            "level1_loocv_mae_log10": self.level1_loocv_mae_log10,
+            "level2_loocv_mae_log10": self.level2_loocv_mae_log10,
+            "final_loocv_mae_log10": self.final_loocv_mae_log10,
+            "local_conformal_q_log10": self.local_conformal_q_log10,
+            "status_message": str(self.status_message),
+        }
+
+    @classmethod
+    def from_serialized_dict(cls, data: Dict[str, Any]) -> "EndpointCalibrationState":
+        """Reconstruye `EndpointCalibrationState` y estimadores sklearn desde JSON verificado."""
+        scaler_obj: Optional[StandardScaler] = None
+        raw_sc = data.get("delta_scaler")
+        if isinstance(raw_sc, dict):
+            sc = StandardScaler()
+            sc.mean_ = np.asarray(raw_sc["mean_"], dtype=float)
+            sc.scale_ = np.asarray(raw_sc["scale_"], dtype=float)
+            sc.var_ = np.asarray(raw_sc["var_"], dtype=float)
+            sc.n_features_in_ = int(raw_sc.get("n_features_in_", len(sc.mean_)))
+            n_seen_raw = raw_sc.get("n_samples_seen_", 0)
+            sc.n_samples_seen_ = (
+                np.asarray(n_seen_raw, dtype=int) if isinstance(n_seen_raw, list) else int(n_seen_raw)
+            )
+            scaler_obj = sc
+
+        ridge_obj: Optional[Ridge] = None
+        raw_reg = data.get("delta_ridge")
+        if isinstance(raw_reg, dict):
+            alpha_v = float(raw_reg.get("alpha", data.get("ridge_alpha", 10.0)))
+            reg = Ridge(alpha=alpha_v, random_state=42)
+            reg.coef_ = np.asarray(raw_reg["coef_"], dtype=float)
+            inter_raw = raw_reg["intercept_"]
+            reg.intercept_ = (
+                np.asarray(inter_raw, dtype=float) if isinstance(inter_raw, list) else float(inter_raw)
+            )
+            reg.n_features_in_ = int(raw_reg.get("n_features_in_", len(reg.coef_)))
+            ridge_obj = reg
+
+        return cls(
+            endpoint=str(data["endpoint"]),
+            n_samples=int(data.get("n_samples", 0)),
+            channel_names=[str(c) for c in data.get("channel_names", [])],
+            channel_weights=[float(w) for w in data.get("channel_weights", [])],
+            bias_log10=float(data.get("bias_log10", 0.0)),
+            level1_active=bool(data.get("level1_active", False)),
+            level2_active=bool(data.get("level2_active", False)),
+            ridge_alpha=float(data.get("ridge_alpha", 10.0)),
+            delta_scaler=scaler_obj,
+            delta_ridge=ridge_obj,
+            base_loocv_mae_log10=data.get("base_loocv_mae_log10"),
+            level1_loocv_mae_log10=data.get("level1_loocv_mae_log10"),
+            level2_loocv_mae_log10=data.get("level2_loocv_mae_log10"),
+            final_loocv_mae_log10=data.get("final_loocv_mae_log10"),
+            local_conformal_q_log10=data.get("local_conformal_q_log10"),
+            status_message=str(data.get("status_message", "Sin datos suficientes")),
+        )
 
 
 @dataclass
@@ -1105,18 +1226,105 @@ class FamilyCalibrator:
             "endpoints": {ep: st.to_dict() for ep, st in self.endpoint_models.items()},
         }
 
+    def to_serialized_dict(self) -> Dict[str, Any]:
+        """Serializa el calibrador completo a un diccionario JSON versionado sin pickle."""
+        def _json_safe(val: Any) -> Any:
+            if isinstance(val, dict):
+                return {str(k): _json_safe(v) for k, v in val.items()}
+            if isinstance(val, (list, tuple)):
+                return [_json_safe(v) for v in val]
+            if isinstance(val, np.ndarray):
+                return [_json_safe(v) for v in val.tolist()]
+            if isinstance(val, (np.bool_, bool)):
+                return bool(val)
+            if isinstance(val, (np.integer, int)):
+                return int(val)
+            if isinstance(val, (np.floating, float)):
+                return float(val)
+            if val is None or isinstance(val, str):
+                return val
+            return str(val)
+
+        return {
+            "schema_version": FAMILY_CALIBRATOR_SCHEMA_VERSION,
+            "artifact_type": "family_calibrator",
+            "campaign_id": self.campaign_id,
+            "seed_sequence": self.seed_sequence,
+            "seed_features": _json_safe(self.seed_features or {}),
+            "is_fitted": bool(self.is_fitted),
+            "fitted_rounds": [int(r) for r in self.fitted_rounds],
+            "endpoint_models": {
+                str(ep): st.to_serialized_dict() for ep, st in self.endpoint_models.items()
+            },
+            "audit_history": _json_safe(list(self.audit_history)),
+        }
+
+    @classmethod
+    def from_serialized_dict(cls, data: Dict[str, Any]) -> "FamilyCalibrator":
+        """Reconstruye `FamilyCalibrator` desde un diccionario JSON verificado."""
+        if not isinstance(data, dict) or data.get("artifact_type") not in (None, "family_calibrator"):
+            raise ArtifactIntegrityError("Estructura JSON inválida para FamilyCalibrator")
+        obj = cls(
+            campaign_id=str(data.get("campaign_id") or ""),
+            seed_sequence=str(data.get("seed_sequence") or ""),
+        )
+        obj.seed_features = dict(data.get("seed_features") or {})
+        obj.is_fitted = bool(data.get("is_fitted", False))
+        obj.fitted_rounds = [int(r) for r in data.get("fitted_rounds", [])]
+        raw_eps = data.get("endpoint_models") or {}
+        obj.endpoint_models = {
+            str(ep): EndpointCalibrationState.from_serialized_dict(st_d)
+            for ep, st_d in raw_eps.items()
+        }
+        obj.audit_history = list(data.get("audit_history") or [])
+        return obj
+
     def save(self, path: Path) -> Path:
         out_path = Path(path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        joblib.dump(self, out_path)
+        if out_path.suffix.lower() == ".joblib":
+            return save_verified_joblib(
+                self,
+                out_path,
+                artifact_type="family_calibrator",
+                schema_version=FAMILY_CALIBRATOR_SCHEMA_VERSION,
+                extra_metadata={"campaign_id": self.campaign_id, "fitted_rounds": list(self.fitted_rounds)},
+            )
+        payload = json.dumps(self.to_serialized_dict(), indent=2, ensure_ascii=False)
+        out_path.write_text(payload, encoding="utf-8")
+        write_artifact_manifest(
+            out_path,
+            artifact_type="family_calibrator",
+            schema_version=FAMILY_CALIBRATOR_SCHEMA_VERSION,
+            extra_metadata={"campaign_id": self.campaign_id, "fitted_rounds": list(self.fitted_rounds)},
+        )
         return out_path
 
     @classmethod
-    def load(cls, path: Path) -> "FamilyCalibrator":
-        obj = joblib.load(Path(path))
-        if not isinstance(obj, cls):
-            raise TypeError(f"Archivo inválido para FamilyCalibrator: {path}")
-        return obj
+    def load(cls, path: Path, *, require_manifest: bool = False) -> "FamilyCalibrator":
+        in_path = Path(path)
+        if in_path.suffix.lower() == ".json":
+            verify_artifact_manifest(
+                in_path,
+                expected_type="family_calibrator",
+                require_manifest=require_manifest,
+            )
+            try:
+                payload = json.loads(in_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ArtifactIntegrityError(f"JSON inválido para FamilyCalibrator en {in_path}: {exc}") from exc
+            return cls.from_serialized_dict(payload)
+
+        logger.warning(
+            "Cargando calibrador legado en formato pickle (%s); vuelva a guardar como .json.",
+            in_path,
+        )
+        return load_verified_joblib(
+            in_path,
+            expected_type="family_calibrator",
+            expected_cls=cls,
+            require_manifest=require_manifest,
+        )
 
 
 def _collect_campaign_matched_pairs(
@@ -1211,7 +1419,7 @@ def ingest_campaign_wetlab_results(
       2. Etiqueta e ingesta en `WetLabAssayLog` y `PeptideVaultDB`.
       3. Compara contra `prediction_snapshot.json` de la ronda y genera `FamilyValidationScorecard`.
       4. Entrena/actualiza `FamilyCalibrator` sobre todo el historial acumulado de la campaña (LOOCV-gated).
-      5. Persiste `validation_round_<N>.json`, `calibration_audit.json` y `family_calibrator.joblib`.
+      5. Persiste `validation_round_<N>.json`, `calibration_audit.json` y `family_calibrator.json` (+ `.sha256.json`).
     """
     c_dir = Path(campaign_dir)
     campaign_id = c_dir.name
@@ -1260,14 +1468,19 @@ def ingest_campaign_wetlab_results(
     val_path.write_text(json.dumps(scorecard.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
 
     # Calibrador de familia acumulado (Nivel 1 + Nivel 2 con LOOCV gate)
-    cal_path = c_dir / "family_calibrator.joblib"
-    if cal_path.exists():
+    existing_cal_path = resolve_campaign_calibrator_path(c_dir)
+    cal_path = c_dir / DEFAULT_CALIBRATOR_FILENAME
+    seed_seq_str = str(seed_row.get("canonical_sequence") or "")
+    if existing_cal_path is not None:
         try:
-            calibrator = FamilyCalibrator.load(cal_path)
-        except Exception:
-            calibrator = FamilyCalibrator(campaign_id=campaign_id, seed_sequence=str(seed_row.get("canonical_sequence") or ""))
+            calibrator = FamilyCalibrator.load(existing_cal_path)
+        except ArtifactIntegrityError:
+            raise
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            logger.warning("No se pudo cargar calibrador previo %s (%s); iniciando limpio.", existing_cal_path, exc)
+            calibrator = FamilyCalibrator(campaign_id=campaign_id, seed_sequence=seed_seq_str)
     else:
-        calibrator = FamilyCalibrator(campaign_id=campaign_id, seed_sequence=str(seed_row.get("canonical_sequence") or ""))
+        calibrator = FamilyCalibrator(campaign_id=campaign_id, seed_sequence=seed_seq_str)
 
     log_db = WetLabAssayLog(db_path=assay_log_path)
     all_matched, hist_seed_snap = _collect_campaign_matched_pairs(c_dir, log_db)

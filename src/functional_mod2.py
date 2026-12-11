@@ -347,7 +347,7 @@ def run_anticp2_batch(sequences: Sequence[str], timeout_sec: int = 30) -> Dict[s
             out_csv = tmp_path / "batch_output.csv"
             fasta_lines = [f">seq_{idx}\n{seq}" for idx, seq in enumerate(unique_seqs)]
             in_fa.write_text("\n".join(fasta_lines) + "\n", encoding="utf-8")
-            subprocess.run(
+            subprocess.run(  # noqa: S603  # validated local anticp2 CLI, shell=False
                 [cli_anticp2, "-i", str(in_fa), "-o", str(out_csv), "-m", "1", "-d", "2"],
                 check=True,
                 capture_output=True,
@@ -380,7 +380,7 @@ def run_toxinpred3_batch(sequences: Sequence[str], timeout_sec: int = 30) -> Dic
             out_csv = tmp_path / "batch_output.csv"
             fasta_lines = [f">seq_{idx}\n{seq}" for idx, seq in enumerate(unique_seqs)]
             in_fa.write_text("\n".join(fasta_lines) + "\n", encoding="utf-8")
-            subprocess.run(
+            subprocess.run(  # noqa: S603  # validated local toxinpred3 CLI, shell=False
                 [cli_path, "-i", str(in_fa), "-o", str(out_csv), "-m", "1", "-d", "2"],
                 check=True,
                 capture_output=True,

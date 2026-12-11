@@ -35,7 +35,7 @@ def _venv_python(env_dir: Path) -> Path:
 
 def _run(cmd: Sequence[str], cwd: Path | None = None) -> None:
     print(f"[setup_predictors] $ {' '.join(cmd)}", flush=True)
-    subprocess.run(list(cmd), cwd=str(cwd) if cwd else None, check=True)
+    subprocess.run(list(cmd), cwd=str(cwd) if cwd else None, check=True)  # noqa: S603  # setup installer script
 
 
 def _ensure_venv(env_dir: Path) -> Path:

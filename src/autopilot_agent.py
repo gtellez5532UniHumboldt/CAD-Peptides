@@ -1072,14 +1072,19 @@ def run_autopilot_round(
     round_dir = Path(config.campaigns_root) / campaign_id / f"round_{int(config.round_num)}"
 
     # Cargar calibrador de familia automáticamente si existe en la carpeta de campaña (R2+)
-    calibrator = None
-    cal_path = config.family_calibrator_path or (Path(config.campaigns_root) / campaign_id / "family_calibrator.joblib")
-    if cal_path.exists():
-        try:
-            from src.wetlab_calibration import FamilyCalibrator
+    from src.exceptions import ArtifactIntegrityError
+    from src.wetlab_calibration import FamilyCalibrator, resolve_campaign_calibrator_path
 
-            calibrator = FamilyCalibrator.load(cal_path)
-        except Exception as exc:
+    calibrator = None
+    cal_path = config.family_calibrator_path or resolve_campaign_calibrator_path(
+        Path(config.campaigns_root) / campaign_id
+    )
+    if cal_path is not None and Path(cal_path).exists():
+        try:
+            calibrator = FamilyCalibrator.load(Path(cal_path))
+        except ArtifactIntegrityError as exc:
+            warnings.append(f"Error de integridad al verificar FamilyCalibrator ({exc}); omitiendo calibrador.")
+        except (OSError, ValueError, TypeError, KeyError) as exc:
             warnings.append(f"No se pudo cargar FamilyCalibrator ({exc}); continuando sin calibrador previo.")
 
     # Etapa 0: Auditoría de la semilla
@@ -1241,6 +1246,8 @@ def list_campaigns(campaigns_root: Path = DEFAULT_CAMPAIGNS_ROOT) -> List[Dict[s
     root = Path(campaigns_root)
     if not root.exists():
         return []
+    from src.wetlab_calibration import resolve_campaign_calibrator_path
+
     items: List[Dict[str, Any]] = []
     for c_dir in sorted(root.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
         if not c_dir.is_dir():
@@ -1274,7 +1281,7 @@ def list_campaigns(campaigns_root: Path = DEFAULT_CAMPAIGNS_ROOT) -> List[Dict[s
                 "seed_name": latest_manifest.get("seed_name", c_dir.name),
                 "seed_raw_sequence": latest_manifest.get("seed_raw_sequence", ""),
                 "targeting_mode": latest_manifest.get("targeting_mode", "AMP_FOCUSED"),
-                "has_calibrator": (c_dir / "family_calibrator.joblib").exists(),
+                "has_calibrator": resolve_campaign_calibrator_path(c_dir) is not None,
             }
         )
     return items

@@ -23,6 +23,7 @@ Implementa de forma 100% desacoplada de la interfaz gráfica:
 from __future__ import annotations
 
 import html
+import logging
 import math
 import shutil
 import subprocess
@@ -39,6 +40,8 @@ from scipy.cluster.hierarchy import linkage, optimal_leaf_ordering, to_tree
 from scipy.spatial.distance import squareform
 
 from src.constants import AA_TO_IDX, STANDARD_AAS
+
+logger = logging.getLogger(__name__)
 
 GAP_IDX: int = 20
 
@@ -502,7 +505,7 @@ def _run_clustalo_cli(
             fasta_lines = [f">seq_{i}\n{s}" for i, s in enumerate(sequences)]
             in_fa.write_text("\n".join(fasta_lines) + "\n", encoding="utf-8")
 
-            proc = subprocess.run(
+            proc = subprocess.run(  # noqa: S603  # validated local clustalo binary, shell=False
                 [clustalo_path, "-i", str(in_fa), "-o", str(out_fa), "--outfmt=fa", "--force", "--auto"],
                 capture_output=True,
                 text=True,
@@ -746,8 +749,8 @@ def run_global_msa(
         Z = linkage(cond, method="average")
         try:
             Z = optimal_leaf_ordering(Z, cond)
-        except Exception:
-            pass
+        except (ValueError, FloatingPointError, RuntimeError) as exc:
+            logger.debug("optimal_leaf_ordering fallback skipped: %s", exc)
         root, _ = to_tree(Z, rd=True)
         leaf_order = [int(i) for i in root.pre_order(lambda x: x.id)]
 

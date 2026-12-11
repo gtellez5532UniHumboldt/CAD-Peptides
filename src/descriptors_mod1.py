@@ -19,6 +19,7 @@ Implementa:
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -38,6 +39,8 @@ from src.models import (
     PhysicochemicalDescriptors,
     ResidueWheelPoint,
 )
+
+logger = logging.getLogger(__name__)
 
 # Intentar importar librerías opcionales con degradación elegante
 try:
@@ -467,8 +470,8 @@ def calculate_instability_index(sequence: str) -> float:
             clean_seq = "".join(aa for aa in sequence if aa in STANDARD_AAS)
             if len(clean_seq) >= 2:
                 return float(_BioProteinAnalysis(clean_seq).instability_index())
-        except Exception:
-            pass
+        except (ValueError, TypeError, KeyError, ZeroDivisionError) as exc:
+            logger.debug("Biopython instability_index fallback for %r: %s", sequence, exc)
 
     total = 0.0
     for i in range(length - 1):
@@ -523,8 +526,8 @@ def estimate_helix_propensity(
             ccap = "Am" if c_term_mod == "NH2" else None
             res = _pyagadir.predict(sequence, ncap=ncap, ccap=ccap)
             return float(res.get_percent_helix())
-        except Exception:
-            pass
+        except (ValueError, TypeError, KeyError, RuntimeError, AttributeError) as exc:
+            logger.debug("pyagadir helix fallback for %r: %s", sequence, exc)
 
     scores = [HELIX_PROPENSITY_SCALE.get(aa, 1.0) for aa in sequence]
     # [Aib] induce fuertemente hélice alfa por restricción estérica gem-dimetilo

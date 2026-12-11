@@ -23,6 +23,15 @@ from _common import read_fasta
 warnings.filterwarnings("ignore")
 
 
+def _load_contained_pickle(root_dir: Path, filename: str) -> Any:
+    resolved_root = Path(root_dir).resolve()
+    target = (resolved_root / filename).resolve()
+    if not target.is_relative_to(resolved_root) or not target.is_file():
+        raise FileNotFoundError(f"Artefacto PyAMPA inválido o fuera de directorio permitido: {target}")
+    with target.open("rb") as fh:
+        return pickle.load(fh)
+
+
 def _split_sequence(seq: str) -> str:
     return " ".join(seq[i : i + 2] for i in range(len(seq) - 1))
 
@@ -45,28 +54,17 @@ def main() -> int:
 
     results: Dict[str, Dict[str, Any]] = {}
     if valid_items:
-        with (repo_dir / "AMPValidate.pkl").open("rb") as fh:
-            amp_model = pickle.load(fh)
-        with (repo_dir / "amp_validate_vectorizer.pkl").open("rb") as fh:
-            amp_vec = pickle.load(fh)
-        with (repo_dir / "activities_model.pkl").open("rb") as fh:
-            act_model = pickle.load(fh)
-        with (repo_dir / "activities_vectorizer.pkl").open("rb") as fh:
-            act_vec = pickle.load(fh)
-        with (repo_dir / "label_encoder.pkl").open("rb") as fh:
-            label_enc = pickle.load(fh)
-        with (repo_dir / "hemolysis_model.pkl").open("rb") as fh:
-            hemo_model = pickle.load(fh)
-        with (repo_dir / "hemolysis_vectorizer.pkl").open("rb") as fh:
-            hemo_vec = pickle.load(fh)
-        with (repo_dir / "cpp_model.pkl").open("rb") as fh:
-            cpp_model = pickle.load(fh)
-        with (repo_dir / "cpp_vectorizer.pkl").open("rb") as fh:
-            cpp_vec = pickle.load(fh)
-        with (repo_dir / "tox_model.pkl").open("rb") as fh:
-            tox_model = pickle.load(fh)
-        with (repo_dir / "tox_vectorizer.pkl").open("rb") as fh:
-            tox_vec = pickle.load(fh)
+        amp_model = _load_contained_pickle(repo_dir, "AMPValidate.pkl")
+        amp_vec = _load_contained_pickle(repo_dir, "amp_validate_vectorizer.pkl")
+        act_model = _load_contained_pickle(repo_dir, "activities_model.pkl")
+        act_vec = _load_contained_pickle(repo_dir, "activities_vectorizer.pkl")
+        label_enc = _load_contained_pickle(repo_dir, "label_encoder.pkl")
+        hemo_model = _load_contained_pickle(repo_dir, "hemolysis_model.pkl")
+        hemo_vec = _load_contained_pickle(repo_dir, "hemolysis_vectorizer.pkl")
+        cpp_model = _load_contained_pickle(repo_dir, "cpp_model.pkl")
+        cpp_vec = _load_contained_pickle(repo_dir, "cpp_vectorizer.pkl")
+        tox_model = _load_contained_pickle(repo_dir, "tox_model.pkl")
+        tox_vec = _load_contained_pickle(repo_dir, "tox_vectorizer.pkl")
 
         clean_seqs = [c for _, c in valid_items]
         split_seqs = [_split_sequence(s) for s in clean_seqs]

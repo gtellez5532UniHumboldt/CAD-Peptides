@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from src.constants import STANDARD_AAS
+from src.storage.migrations import Migration, apply_migrations, build_in_placeholders
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +144,36 @@ def _fallback_deterministic_embedding(sequence: str, dim: int = ESM2_EMBED_DIM) 
     return (vec / norm) if norm > 1e-12 else vec
 
 
+def _apply_plm_cache_v1(conn: Any, is_duckdb: bool) -> None:
+    _ = is_duckdb
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS esm2_embeddings (
+            sequence TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            dim INTEGER NOT NULL,
+            embedding_json TEXT NOT NULL,
+            PRIMARY KEY (sequence, model_id)
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS esm2_zero_shot (
+            sequence TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            profile_json TEXT NOT NULL,
+            PRIMARY KEY (sequence, model_id)
+        );
+        """
+    )
+
+
+_PLM_CACHE_MIGRATIONS: Tuple[Migration, ...] = (
+    Migration(version=1, name="create_esm2_cache_tables", apply=_apply_plm_cache_v1),
+)
+
+
 class EmbeddingDiskCache:
     """Caché analítico persistente en DuckDB para embeddings ESM-2 y perfiles LLR zero-shot."""
 
@@ -157,27 +188,7 @@ class EmbeddingDiskCache:
 
     def _init_schema(self) -> None:
         with duckdb.connect(str(self.cache_path)) as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS esm2_embeddings (
-                    sequence TEXT NOT NULL,
-                    model_id TEXT NOT NULL,
-                    dim INTEGER NOT NULL,
-                    embedding_json TEXT NOT NULL,
-                    PRIMARY KEY (sequence, model_id)
-                );
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS esm2_zero_shot (
-                    sequence TEXT NOT NULL,
-                    model_id TEXT NOT NULL,
-                    profile_json TEXT NOT NULL,
-                    PRIMARY KEY (sequence, model_id)
-                );
-                """
-            )
+            apply_migrations(conn, _PLM_CACHE_MIGRATIONS, is_duckdb=True)
 
     def get_embeddings(self, sequences: Sequence[str], model_id: str) -> Dict[str, np.ndarray]:
         found: Dict[str, np.ndarray] = {}
@@ -194,9 +205,9 @@ class EmbeddingDiskCache:
             with duckdb.connect(str(self.cache_path)) as conn:
                 for start in range(0, len(missing), 500):
                     chunk = missing[start : start + 500]
-                    placeholders = ", ".join(["?"] * len(chunk))
+                    placeholders = build_in_placeholders(len(chunk))
                     query = (
-                        f"SELECT sequence, embedding_json FROM esm2_embeddings "
+                        "SELECT sequence, embedding_json FROM esm2_embeddings "  # noqa: S608  # parameterized placeholders
                         f"WHERE model_id = ? AND sequence IN ({placeholders});"
                     )
                     rows = conn.execute(query, [model_id, *chunk]).fetchall()

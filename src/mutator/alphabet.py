@@ -4,6 +4,7 @@ Alfabeto químico, constantes de modos del Panel 4, utilidades Pareto/NSGA-II y 
 
 from __future__ import annotations
 
+import logging
 import math
 import uuid
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -22,6 +23,8 @@ from src.models import (
     MutantCandidate,
     PeptideRecord,
 )
+
+logger = logging.getLogger(__name__)
 
 # Intentar importar pymoo opcional (operadores discretos, batch Problem, HV, SMS-EMOA, NSGA-III)
 try:
@@ -493,8 +496,8 @@ def _compute_normalized_hypervolume(
         try:
             hv_val = float(HV(ref_point=ref_point)(pts))
             return round(float(np.clip(hv_val / max_vol, 0.0, 1.0)), 6)
-        except Exception:
-            pass
+        except (ValueError, TypeError, RuntimeError) as exc:
+            logger.debug("pymoo HV fallback to Monte Carlo estimate: %s", exc)
     rng_mc = np.random.default_rng(12345)
     samples = rng_mc.uniform(0.0, ref_point, size=(4096, len(ref_point)))
     dominated = np.zeros(len(samples), dtype=bool)

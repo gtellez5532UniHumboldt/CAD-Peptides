@@ -30,6 +30,15 @@ from _common import read_fasta
 warnings.filterwarnings("ignore")
 
 
+def _load_contained_pickle(root_dir: Path, filename: str) -> Any:
+    resolved_root = Path(root_dir).resolve()
+    target = (resolved_root / filename).resolve()
+    if not target.is_relative_to(resolved_root) or not target.is_file():
+        raise FileNotFoundError(f"Modelo hemopi2 inválido o fuera de directorio permitido: {target}")
+    with target.open("rb") as fh:
+        return pickle.load(fh)
+
+
 def _locate_hemopi2_model_dir() -> Path:
     for sp in site.getsitepackages():
         cand = Path(sp) / "hemopi2" / "Model"
@@ -103,10 +112,8 @@ def main() -> int:
                 model_dir / "composition_calculate_hemopi2_2.py", seq_file_reg, reg_dir, reg_csv
             )
 
-            with (model_dir / "hemopi2_ml_clf.sav").open("rb") as fh:
-                clf_model = pickle.load(fh)
-            with (model_dir / "HemoPI2_reg.sav").open("rb") as fh:
-                reg_model = pickle.load(fh)
+            clf_model = _load_contained_pickle(model_dir, "hemopi2_ml_clf.sav")
+            reg_model = _load_contained_pickle(model_dir, "HemoPI2_reg.sav")
 
             X_clf = pd.read_csv(clf_csv)
             X_reg = pd.read_csv(reg_csv)

@@ -19,6 +19,13 @@ import pandas as pd
 from src.constants import CLEAN_AA_SET
 from src.descriptors_mod1 import compute_descriptors, compute_helical_vector
 from src.models import DatabasePeptideEntry
+from src.storage.migrations import (
+    Migration,
+    apply_migrations,
+    build_in_placeholders,
+    safe_add_columns,
+    validate_sql_identifier,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +249,75 @@ def compute_entry_m1_descriptors(
     )
 
 
+_VAULT_DDL = """
+CREATE TABLE IF NOT EXISTS reference_peptides (
+    entry_key TEXT PRIMARY KEY,
+    sequence TEXT NOT NULL,
+    modification_signature TEXT DEFAULT 'CANONICAL',
+    db_id TEXT,
+    name TEXT,
+    source_db TEXT,
+    activity_category TEXT,
+    target_organisms TEXT,
+    reported_mic_um DOUBLE,
+    reported_ic50_um DOUBLE,
+    reported_hc50_um DOUBLE,
+    length INTEGER,
+    mw DOUBLE,
+    net_charge_ph7_4 DOUBLE,
+    charge_density DOUBLE,
+    pi DOUBLE,
+    mu_h DOUBLE,
+    phi_apolar_deg DOUBLE,
+    phi_polar_deg DOUBLE,
+    hydrophobic_ratio DOUBLE,
+    aliphatic_index DOUBLE,
+    boman_index DOUBLE,
+    gravy DOUBLE,
+    hydrophobicity_eisenberg DOUBLE,
+    instability_index DOUBLE,
+    aromaticity DOUBLE,
+    flexibility_avg DOUBLE,
+    shannon_entropy DOUBLE,
+    helix_propensity_pct DOUBLE,
+    half_life_min DOUBLE
+);
+"""
+
+
+def _apply_vault_v1(conn: Any, is_duckdb: bool) -> None:
+    ddl = _VAULT_DDL if is_duckdb else _VAULT_DDL.replace("DOUBLE", "REAL")
+    conn.execute(ddl)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ref_pep_cat ON reference_peptides(activity_category);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ref_pep_src ON reference_peptides(source_db);")
+
+
+def _apply_vault_v2(conn: Any, is_duckdb: bool) -> None:
+    if is_duckdb:
+        return
+    cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(reference_peptides);").fetchall()}
+    if "entry_key" not in cols:
+        safe_add_columns(
+            conn,
+            "reference_peptides",
+            (("entry_key", "TEXT"), ("modification_signature", "TEXT")),
+            is_duckdb=False,
+            allowed_tables=("reference_peptides",),
+        )
+        conn.execute(
+            "UPDATE reference_peptides SET entry_key = sequence || '::CANONICAL' WHERE entry_key IS NULL;"
+        )
+        conn.execute(
+            "UPDATE reference_peptides SET modification_signature = 'CANONICAL' WHERE modification_signature IS NULL;"
+        )
+
+
+_VAULT_MIGRATIONS: Tuple[Migration, ...] = (
+    Migration(version=1, name="create_reference_peptides_table_and_indexes", apply=_apply_vault_v1),
+    Migration(version=2, name="ensure_entry_key_and_modification_signature", apply=_apply_vault_v2),
+)
+
+
 class PeptideVaultDB:
     """Gestor de base de datos analítica local (DuckDB real / SQLite3 WAL) con precálculo M1."""
 
@@ -311,58 +387,13 @@ class PeptideVaultDB:
         return duckdb.connect(str(self.db_path))
 
     def initialize_schema(self) -> None:
-        """Crea la tabla `reference_peptides` e índices."""
-        ddl = """
-        CREATE TABLE IF NOT EXISTS reference_peptides (
-            entry_key TEXT PRIMARY KEY,
-            sequence TEXT NOT NULL,
-            modification_signature TEXT DEFAULT 'CANONICAL',
-            db_id TEXT,
-            name TEXT,
-            source_db TEXT,
-            activity_category TEXT,
-            target_organisms TEXT,
-            reported_mic_um DOUBLE,
-            reported_ic50_um DOUBLE,
-            reported_hc50_um DOUBLE,
-            length INTEGER,
-            mw DOUBLE,
-            net_charge_ph7_4 DOUBLE,
-            charge_density DOUBLE,
-            pi DOUBLE,
-            mu_h DOUBLE,
-            phi_apolar_deg DOUBLE,
-            phi_polar_deg DOUBLE,
-            hydrophobic_ratio DOUBLE,
-            aliphatic_index DOUBLE,
-            boman_index DOUBLE,
-            gravy DOUBLE,
-            hydrophobicity_eisenberg DOUBLE,
-            instability_index DOUBLE,
-            aromaticity DOUBLE,
-            flexibility_avg DOUBLE,
-            shannon_entropy DOUBLE,
-            helix_propensity_pct DOUBLE,
-            half_life_min DOUBLE
-        );
-        """
+        """Crea la tabla `reference_peptides`, índices y registra migraciones `schema_version`."""
         if self.use_duckdb:
             with self._get_duckdb_conn() as conn:
-                conn.execute(ddl)
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_ref_pep_cat ON reference_peptides(activity_category);")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_ref_pep_src ON reference_peptides(source_db);")
+                apply_migrations(conn, _VAULT_MIGRATIONS, is_duckdb=True)
         else:
-            ddl_sqlite = ddl.replace("DOUBLE", "REAL")
             with self._get_sqlite_conn() as conn:
-                conn.execute(ddl_sqlite)
-                cols = {r[1] for r in conn.execute("PRAGMA table_info(reference_peptides);").fetchall()}
-                if "entry_key" not in cols:
-                    conn.execute("ALTER TABLE reference_peptides ADD COLUMN entry_key TEXT;")
-                    conn.execute("ALTER TABLE reference_peptides ADD COLUMN modification_signature TEXT DEFAULT 'CANONICAL';")
-                    conn.execute("UPDATE reference_peptides SET entry_key = sequence || '::CANONICAL' WHERE entry_key IS NULL;")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_ref_pep_cat ON reference_peptides(activity_category);")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_ref_pep_src ON reference_peptides(source_db);")
-                conn.commit()
+                apply_migrations(conn, _VAULT_MIGRATIONS, is_duckdb=False)
 
     def count_entries(self) -> int:
         """Retorna el número total de entradas deduplicadas en la bóveda local."""
@@ -392,11 +423,13 @@ class PeptideVaultDB:
         """Inserta o actualiza un lote de entradas con sus descriptores M1 precalculados."""
         if not entries:
             return 0
-        placeholders = ", ".join(["?"] * len(_VAULT_COLUMNS))
-        cols_sql = ", ".join(_VAULT_COLUMNS)
-        sql = f"""
-        INSERT INTO reference_peptides ({cols_sql})
-        VALUES ({placeholders})
+        validated_cols = [validate_sql_identifier(col, allowlist=_VAULT_COLUMNS) for col in _VAULT_COLUMNS]
+        placeholders = build_in_placeholders(len(validated_cols))
+        cols_sql = ", ".join(validated_cols)
+        sql_head = f"INSERT INTO reference_peptides ({cols_sql}) VALUES ({placeholders})"  # noqa: S608  # validated static allowlist
+        sql = (
+            sql_head
+            + """
         ON CONFLICT(entry_key) DO UPDATE SET
             sequence = excluded.sequence,
             modification_signature = excluded.modification_signature,
@@ -447,6 +480,7 @@ class PeptideVaultDB:
             helix_propensity_pct = excluded.helix_propensity_pct,
             half_life_min = excluded.half_life_min;
         """
+        )
         rows_data = [
             (
                 f"{e.sequence}::{e.modification_signature or 'CANONICAL'}",

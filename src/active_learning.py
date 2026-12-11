@@ -45,6 +45,7 @@ from src.database_mod3 import (
 )
 from src.descriptors_mod1 import compute_descriptors
 from src.models import FilterConfig, PeptideRecord
+from src.storage.migrations import Migration, apply_migrations, safe_add_columns
 
 logger = logging.getLogger(__name__)
 
@@ -174,6 +175,67 @@ class BayesianTargetSuggestion:
     rationale: str = ""
 
 
+_WETLAB_EXTRA_COLUMNS: Tuple[Tuple[str, str], ...] = (
+    ("assay_type", "TEXT"),
+    ("target_name", "TEXT"),
+    ("measured_value_um", "DOUBLE"),
+    ("reported_cc50_healthy_um", "DOUBLE"),
+    ("value_operator", "TEXT"),
+    ("is_censored", "BOOLEAN"),
+    ("campaign_id", "TEXT"),
+    ("round_num", "INTEGER"),
+    ("seed_id", "TEXT"),
+)
+
+
+def _apply_wetlab_v1(conn: Any, is_duckdb: bool) -> None:
+    _ = is_duckdb
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS wetlab_assays (
+            assay_key TEXT PRIMARY KEY,
+            batch_id TEXT,
+            name TEXT,
+            raw_sequence TEXT,
+            canonical_sequence TEXT,
+            modification_signature TEXT,
+            assay_type TEXT,
+            target_name TEXT,
+            measured_value_um DOUBLE,
+            reported_mic_um DOUBLE,
+            reported_ic50_um DOUBLE,
+            reported_cc50_healthy_um DOUBLE,
+            reported_hc50_um DOUBLE,
+            target_organisms TEXT,
+            activity_category TEXT,
+            notes TEXT,
+            recorded_at TEXT,
+            value_operator TEXT DEFAULT '=',
+            is_censored BOOLEAN DEFAULT FALSE,
+            campaign_id TEXT DEFAULT '',
+            round_num INTEGER DEFAULT 0,
+            seed_id TEXT DEFAULT ''
+        )
+        """
+    )
+
+
+def _apply_wetlab_v2(conn: Any, is_duckdb: bool) -> None:
+    safe_add_columns(
+        conn,
+        "wetlab_assays",
+        _WETLAB_EXTRA_COLUMNS,
+        is_duckdb=is_duckdb,
+        allowed_tables=("wetlab_assays",),
+    )
+
+
+_WETLAB_MIGRATIONS: Tuple[Migration, ...] = (
+    Migration(version=1, name="create_wetlab_assays_table", apply=_apply_wetlab_v1),
+    Migration(version=2, name="add_multitarget_censoring_and_campaign_cols", apply=_apply_wetlab_v2),
+)
+
+
 class WetLabAssayLog:
     """Bitácora persistente en DuckDB de ensayos *wet-lab* por ronda DBTL."""
 
@@ -192,61 +254,7 @@ class WetLabAssayLog:
     def _init_schema(self) -> None:
         conn = self._connect()
         try:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS wetlab_assays (
-                    assay_key TEXT PRIMARY KEY,
-                    batch_id TEXT,
-                    name TEXT,
-                    raw_sequence TEXT,
-                    canonical_sequence TEXT,
-                    modification_signature TEXT,
-                    assay_type TEXT,
-                    target_name TEXT,
-                    measured_value_um DOUBLE,
-                    reported_mic_um DOUBLE,
-                    reported_ic50_um DOUBLE,
-                    reported_cc50_healthy_um DOUBLE,
-                    reported_hc50_um DOUBLE,
-                    target_organisms TEXT,
-                    activity_category TEXT,
-                    notes TEXT,
-                    recorded_at TEXT,
-                    value_operator TEXT DEFAULT '=',
-                    is_censored BOOLEAN DEFAULT FALSE,
-                    campaign_id TEXT DEFAULT '',
-                    round_num INTEGER DEFAULT 0,
-                    seed_id TEXT DEFAULT ''
-                )
-                """
-            )
-            # Migración idempotente para bases existentes creadas antes del soporte multi-blanco y censura
-            for col_name, col_type in (
-                ("assay_type", "TEXT"),
-                ("target_name", "TEXT"),
-                ("measured_value_um", "DOUBLE"),
-                ("reported_cc50_healthy_um", "DOUBLE"),
-                ("value_operator", "TEXT"),
-                ("is_censored", "BOOLEAN"),
-                ("campaign_id", "TEXT"),
-                ("round_num", "INTEGER"),
-                ("seed_id", "TEXT"),
-            ):
-                try:
-                    if HAS_DUCKDB:
-                        conn.execute(
-                            f"ALTER TABLE wetlab_assays ADD COLUMN IF NOT EXISTS {col_name} {col_type}"
-                        )
-                    else:
-                        existing_cols = {
-                            row[1] for row in conn.execute("PRAGMA table_info(wetlab_assays)").fetchall()
-                        }
-                        if col_name not in existing_cols:
-                            conn.execute(f"ALTER TABLE wetlab_assays ADD COLUMN {col_name} {col_type}")
-                except Exception:
-                    logger.debug("Migración de columna %s omitida en wetlab_assays", col_name, exc_info=True)
-            if not HAS_DUCKDB:
-                conn.commit()
+            apply_migrations(conn, _WETLAB_MIGRATIONS, is_duckdb=HAS_DUCKDB)
         finally:
             conn.close()
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import random
 import re
 import uuid
@@ -38,6 +39,8 @@ from src.models import (
     PeptideRecord,
     TruncationCandidate,
 )
+
+logger = logging.getLogger(__name__)
 
 # Degradación elegante para RDKit y pyPept
 try:
@@ -253,8 +256,8 @@ def compute_atomic_descriptors(
                 chem_info.tpsa = float(rdMolDescriptors.CalcTPSA(mol))
                 chem_info.fraction_csp3 = float(rdMolDescriptors.CalcFractionCSP3(mol))
                 return chem_info
-        except Exception:
-            pass
+        except (ValueError, TypeError, RuntimeError, AttributeError) as exc:
+            logger.debug("RDKit atomic descriptor fallback for SMILES %r: %s", chem_info.smiles, exc)
 
     # Respaldo analítico aditivo por monómero (degradación elegante sin colapsar la UI)
     chem_info.rdkit_available = False
@@ -707,7 +710,7 @@ def generate_seed_library(
     if not mutable_indices:
         return []
 
-    rng = random.Random(random_seed)
+    rng = random.Random(random_seed)  # noqa: S311  # deterministic scientific PRNG
     seen_raws = {base_record.raw_sequence}
     variants: List[PeptideRecord] = []
 
