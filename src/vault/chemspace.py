@@ -4,6 +4,7 @@ Homología (Levenshtein + Biopython), vecinos k-NN, UMAP/t-SNE/PCA, Kohonen SOM 
 
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -30,6 +31,28 @@ try:
 except Exception:
     umap = None  # type: ignore
     HAS_UMAP = False
+
+
+def _create_umap_reducer(
+    n_neighbors: int,
+    min_dist: float,
+    random_state: int,
+) -> Any:
+    """Instancia `umap.UMAP` fijando `compatibility_layout=True` cuando está disponible."""
+    kwargs: Dict[str, Any] = {
+        "n_components": 2,
+        "n_neighbors": int(n_neighbors),
+        "min_dist": float(min_dist),
+        "random_state": int(random_state),
+        "n_jobs": 1,
+    }
+    try:
+        sig_params = inspect.signature(umap.UMAP.__init__).parameters
+        if "compatibility_layout" in sig_params:
+            kwargs["compatibility_layout"] = True
+    except Exception:
+        logger.debug("No se pudo inspeccionar signature de umap.UMAP", exc_info=True)
+    return umap.UMAP(**kwargs)
 
 # Intentar importar MiniSom para mapas autoorganizados de Kohonen
 try:
@@ -79,7 +102,7 @@ def compute_pairwise_identity_pct(seq1: str, seq2: str) -> float:
     alignment = _GLOBAL_IDENTITY_ALIGNER.align(seq1, seq2)[0]
     aligned_len = max(alignment.shape[1], max(len(seq1), len(seq2)))
     matches = 0
-    for (s1, e1), (s2, e2) in zip(*alignment.aligned):
+    for (s1, e1), (s2, e2) in zip(*alignment.aligned, strict=False):
         seg_len = min(e1 - s1, e2 - s2)
         for k in range(seg_len):
             if seq1[s1 + k] == seq2[s2 + k]:
@@ -119,7 +142,7 @@ def find_nearest_neighbors(
     hits: List[NeighborHit] = []
     q_seq = query_record.canonical_sequence
 
-    for dist_val, row_idx in zip(distances[0], indices[0]):
+    for dist_val, row_idx in zip(distances[0], indices[0], strict=False):
         row = db_df.iloc[int(row_idx)]
         db_seq = str(row["sequence"])
         lev = compute_levenshtein_distance(q_seq, db_seq)
@@ -273,12 +296,10 @@ def compute_2d_manifold_projection(
     used_method = "PCA (2D)"
 
     if req_method == "umap" and HAS_UMAP and umap is not None and n_db >= 6:
-        reducer = umap.UMAP(
-            n_components=2,
+        reducer = _create_umap_reducer(
             n_neighbors=min(12, max(2, n_db - 1)),
             min_dist=0.2,
             random_state=random_state,
-            n_jobs=1,
         )
         db_coords = reducer.fit_transform(db_scaled)
         coords = np.vstack([db_coords, reducer.transform(pool_scaled)]) if n_pool > 0 else db_coords
@@ -618,12 +639,10 @@ def compute_kde_embedding_hotspots(
     req_method = method.strip().lower()
     if req_method == "umap" and HAS_UMAP and umap is not None and len(db_scaled) >= 8:
         n_neighbors = min(15, max(4, len(db_scaled) // 4))
-        reducer = umap.UMAP(
-            n_components=2,
+        reducer = _create_umap_reducer(
             n_neighbors=n_neighbors,
             min_dist=0.22,
             random_state=random_state,
-            n_jobs=1,
         )
         db_coords = reducer.fit_transform(db_scaled)
         pool_coords = reducer.transform(pool_scaled) if len(pool_scaled) > 0 else np.empty((0, 2))

@@ -330,7 +330,7 @@ def analyze_spps_difficulty(
 
     if non_natural_positions:
         aib_positions = sorted(pos for pos, mod in non_natural_positions.items() if mod == "Aib")
-        if any(b - a == 1 for a, b in zip(aib_positions, aib_positions[1:])):
+        if any(b - a == 1 for a, b in zip(aib_positions, aib_positions[1:], strict=False)):
             score += 14.0
             flags.append("Residuos [Aib] adyacentes: requiere doble acoplamiento activado (HATU/HOAt)")
 

@@ -32,6 +32,7 @@ from src.constants import STANDARD_AAS
 from src.developability import compute_developability, detect_conformational_warnings
 from src.models import (
     ChemicalModInfo,
+    FilterConfig,
     HelicalVectorResult,
     PeptideRecord,
     PhysicochemicalDescriptors,
@@ -597,8 +598,8 @@ def compute_helical_vector(
     angles_deg = [(i * angle_step_deg) % 360.0 for i in range(length)]
     angles_rad = [math.radians(a) for a in angles_deg]
 
-    mu_x_global = sum(h * math.cos(rad) for h, rad in zip(h_values, angles_rad)) / length
-    mu_y_global = sum(h * math.sin(rad) for h, rad in zip(h_values, angles_rad)) / length
+    mu_x_global = sum(h * math.cos(rad) for h, rad in zip(h_values, angles_rad, strict=False)) / length
+    mu_y_global = sum(h * math.sin(rad) for h, rad in zip(h_values, angles_rad, strict=False)) / length
     mu_h_global = float(math.hypot(mu_x_global, mu_y_global))
 
     eff_window = int(window_size) if (window_size and window_size > 0 and length >= window_size) else 0
@@ -1196,7 +1197,7 @@ def plot_chemical_space_2d(
         line_widths = [3.5 if s else 1.2 for s in is_sel]
         labels = [
             f"⭐ {n}" if s else ("" if len(df) > 15 else n)
-            for n, s in zip(df["name"], is_sel)
+            for n, s in zip(df["name"], is_sel, strict=False)
         ]
         opacities = [1.0 if s else 0.65 for s in is_sel]
     else:
@@ -1205,7 +1206,7 @@ def plot_chemical_space_2d(
         if len(df) > 15:
             rank_col = "desirability_score" if "desirability_score" in df else "hc50_um"
             top5_idx = set(df[rank_col].astype(float).nlargest(5).index.tolist()) if rank_col in df else set()
-            labels = [n if idx in top5_idx else "" for idx, n in zip(df.index, df["name"])]
+            labels = [n if idx in top5_idx else "" for idx, n in zip(df.index, df["name"], strict=False)]
         else:
             labels = df["name"]
         opacities = 0.92
@@ -1309,7 +1310,7 @@ def plot_response_surface_3d(
     scale_x = max(x_max - x_min, 1e-3)
     scale_y = max(y_max - y_min, 1e-3)
     sz_list: List[float] = []
-    for sx, sy in zip(sx_flat, sy_flat):
+    for sx, sy in zip(sx_flat, sy_flat, strict=False):
         d2 = ((x_obs - sx) / scale_x) ** 2 + ((y_obs - sy) / scale_y) ** 2 + 0.08
         weights = 1.0 / d2
         sz_list.append(float(np.sum(weights * z_obs) / np.sum(weights)))
@@ -1345,7 +1346,7 @@ def plot_response_surface_3d(
     scatter3d_sizes = [13 if s else 8 for s in is_sel] if sel_set else 8
     scatter3d_colors = ["#F59E0B" if s else "#FFFFFF" for s in is_sel] if sel_set else "#FFFFFF"
     scatter3d_symbols = ["diamond" if s else "circle" for s in is_sel] if sel_set else "circle"
-    scatter3d_labels = [f"⭐ {n}" if s else n for n, s in zip(df["name"], is_sel)] if sel_set else df["name"]
+    scatter3d_labels = [f"⭐ {n}" if s else n for n, s in zip(df["name"], is_sel, strict=False)] if sel_set else df["name"]
 
     fig.add_trace(
         go.Scatter3d(
@@ -1447,7 +1448,7 @@ def plot_hierarchical_clustering(
         shared_xaxes=False,
     )
 
-    for icoord, dcoord in zip(dendro_info["icoord"], dendro_info["dcoord"]):
+    for icoord, dcoord in zip(dendro_info["icoord"], dendro_info["dcoord"], strict=False):
         x_mapped = [(x - 5.0) / 10.0 for x in icoord]
         fig.add_trace(
             go.Scatter(

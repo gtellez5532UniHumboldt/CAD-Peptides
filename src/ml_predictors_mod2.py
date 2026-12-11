@@ -61,14 +61,6 @@ except Exception:
     lgb = None  # type: ignore
     HAS_LIGHTGBM = False
 
-try:
-    import mapie  # type: ignore
-
-    HAS_MAPIE = True
-except Exception:
-    mapie = None  # type: ignore
-    HAS_MAPIE = False
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MODEL_PATH = PROJECT_ROOT / "data" / "models" / "plm_conformal_suite.joblib"
 
@@ -780,7 +772,6 @@ class ConformalPLMPredictorSuite:
             "embedding_backend": emb_backend,
             "model_id": eng.model_id,
             "has_lightgbm": HAS_LIGHTGBM and (self.reg_hc50_gbm is not None),
-            "has_mapie": HAS_MAPIE,
             "ad_threshold_in": round(self.ad_threshold_in, 4),
             "ad_threshold_out": round(self.ad_threshold_out, 4),
             "q_acp": round(self.q_acp, 3),
@@ -826,7 +817,7 @@ class ConformalPLMPredictorSuite:
         esm_mat, emb_backend = eng.embed_sequences(clean_seqs)
         morgan_mat = np.vstack([compute_rdkit_morgan_fingerprint(sm) for sm in eff_smiles]).astype(np.float32)
         phys_mat = np.vstack(
-            [build_physchem_feature_vector(d, h) for d, h in zip(descriptors_list, helical_list)]
+            [build_physchem_feature_vector(d, h) for d, h in zip(descriptors_list, helical_list, strict=False)]
         ).astype(np.float32)
 
         X = self._transform_features(np.hstack([esm_mat, morgan_mat]), phys_mat)

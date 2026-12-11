@@ -6,8 +6,6 @@ from __future__ import annotations
 
 import hashlib
 
-import pytest
-
 from src.descriptors_mod1 import enrich_peptide_record, plot_chemical_space_2d
 from src.functional_mod2 import plot_viability_quadrants
 from src.ingest_panel0 import (
@@ -90,6 +88,7 @@ def test_h14_reinject_mutants_deduplicates_by_canonical_and_mod_signature() -> N
 def test_h17_sync_plotly_selection_uses_customdata_id_and_supports_deselect(monkeypatch) -> None:
     """H-17: sync_plotly_selection prioriza customdata ID sobre point_index y soporta deselección."""
     from types import SimpleNamespace
+
     import ui.components as components
 
     rerun_calls: list[bool] = []

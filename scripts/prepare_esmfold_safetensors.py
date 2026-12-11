@@ -20,10 +20,9 @@ import shutil
 import time
 from pathlib import Path
 
+import torch
 from huggingface_hub import snapshot_download
 from safetensors.torch import save_file
-import torch
-
 
 DEFAULT_MODEL_ID = "facebook/esmfold_v1"
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent.parent / "data" / "models" / "esmfold_v1_safetensors"

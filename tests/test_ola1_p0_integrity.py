@@ -7,6 +7,8 @@ Pruebas TDD de la Ola 1 (P0) para integridad científica y seguridad operativa:
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from src.descriptors_mod1 import enrich_peptide_record

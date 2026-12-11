@@ -7,9 +7,9 @@ Fachada de compatibilidad sobre el paquete modular `src.vault`.
 from __future__ import annotations
 
 from src.vault.chemspace import (
+    _GLOBAL_IDENTITY_ALIGNER,
     HAS_MINISOM,
     HAS_UMAP,
-    _GLOBAL_IDENTITY_ALIGNER,
     _compute_experimental_evidence_weight,
     _stratified_subsample_vault_df,
     compute_2d_manifold_projection,
@@ -26,6 +26,7 @@ from src.vault.plots import (
     plot_som_kohonen_map,
 )
 from src.vault.store_duckdb import (
+    _VAULT_COLUMNS,
     ACTIVITY_CATEGORY_COLORS,
     CLEAN_AA_SET,
     DB_DESCRIPTOR_COLUMNS,
@@ -35,7 +36,6 @@ from src.vault.store_duckdb import (
     DEFAULT_SQLITE_PATH,
     HAS_DUCKDB,
     PROJECT_ROOT,
-    _VAULT_COLUMNS,
     PeptideVaultDB,
     _clean_canonical_sequence,
     _extract_sequence_and_mod_signature,
@@ -44,9 +44,9 @@ from src.vault.store_duckdb import (
     normalize_activity_category,
 )
 from src.vault.sync_clients import (
+    _CANCER_TARGET_HINTS,
     HAS_HTTPX,
     AsyncDatabaseSyncClient,
-    _CANCER_TARGET_HINTS,
     _format_dbaasp_sequence,
     parse_dbaasp_peptide_card,
 )

@@ -19,8 +19,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from src.developability import compute_developability
 from src.descriptors_mod1 import compute_helical_vector
+from src.developability import compute_developability
 from src.ingest_panel0 import load_monomer_dictionary
 from src.models import (
     ChemicalModInfo,

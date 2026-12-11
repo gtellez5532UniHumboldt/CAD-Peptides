@@ -97,7 +97,7 @@ def compute_mutations_list(parent_seq: str, mutant_seq: str) -> Tuple[List[str],
     """
     muts: List[str] = []
     positions: List[int] = []
-    for idx, (a, b) in enumerate(zip(parent_seq, mutant_seq), start=1):
+    for idx, (a, b) in enumerate(zip(parent_seq, mutant_seq, strict=False), start=1):
         if a != b:
             muts.append(f"{a}{idx}{b}")
             positions.append(idx)
@@ -609,7 +609,7 @@ def _build_map_elites_archive(
         eff_d = cand.record.functional.conservative_desirability or cand.record.functional.desirability_score
         return (feas, int(cand.is_knee_point), float(eff_d), -float(cand.hamming_distance))
 
-    for cand, xv, yv in zip(candidates, xs, ys):
+    for cand, xv, yv in zip(candidates, xs, ys, strict=False):
         bx = int(np.clip(np.searchsorted(x_edges, xv, side="right") - 1, 0, grid_size - 1))
         by = int(np.clip(np.searchsorted(y_edges, yv, side="right") - 1, 0, grid_size - 1))
         prev = cell_best.get((by, bx))

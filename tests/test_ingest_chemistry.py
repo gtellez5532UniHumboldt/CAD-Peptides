@@ -5,7 +5,6 @@ y serialización compacta/atómica de sesiones (tests/test_ingest_chemistry.py).
 
 from __future__ import annotations
 
-import json
 import pytest
 
 from src.descriptors_mod1 import compute_descriptors, enrich_peptide_record

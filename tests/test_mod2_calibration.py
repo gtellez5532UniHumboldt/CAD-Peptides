@@ -5,7 +5,6 @@ guardia anti-reward-hacking y ejecución batch CLI del Módulo 2 (tests/test_mod
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,7 +13,6 @@ import pytest
 from src.descriptors_mod1 import compute_descriptors, compute_helical_vector, enrich_peptide_record
 from src.functional_mod2 import (
     compute_cavaco_half_life_detailed,
-    evaluate_peptide_functional,
     evaluate_pool_functional_batch,
     get_connectors_status,
     run_anticp2_batch,

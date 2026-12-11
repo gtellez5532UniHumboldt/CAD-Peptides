@@ -18,6 +18,7 @@ Verifica:
 from __future__ import annotations
 
 import math
+
 import pytest
 
 from src.database_mod3 import (
@@ -233,7 +234,7 @@ def test_panel0_modifications_and_truncation(control_records, monomer_dict):
     assert len(seeds) == 6
     for s in seeds:
         assert s.canonical_sequence[:4] == "GFLK"
-        hamming = sum(1 for a, b in zip(c1.canonical_sequence, s.canonical_sequence) if a != b)
+        hamming = sum(1 for a, b in zip(c1.canonical_sequence, s.canonical_sequence, strict=False) if a != b)
         assert 1 <= hamming <= 4
 
 

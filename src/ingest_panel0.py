@@ -886,33 +886,6 @@ def get_reference_control_records(
     return records
 
 
-def record_chemical_key(rec: PeptideRecord) -> Tuple[str, str]:
-    """Clave canónica deduplicable independiente de notación (FASTA / MOD_INLINE / BILN / SMILES)."""
-    if rec.chem_info.is_smiles_only:
-        return ("SMILES", rec.chem_info.modification_signature or rec.raw_sequence.strip())
-    can_seq = (rec.canonical_sequence or "").strip().upper()
-    mod_sig = (rec.chem_info.modification_signature or "CANONICAL").strip()
-    return (can_seq, mod_sig)
-
-
-def deduplicate_records_by_chemistry(
-    existing_pool: Sequence[PeptideRecord],
-    incoming: Sequence[PeptideRecord],
-) -> Tuple[List[PeptideRecord], int]:
-    """Filtra registros entrantes que ya existen químicamente en `existing_pool`."""
-    seen = {record_chemical_key(r) for r in existing_pool}
-    unique_new: List[PeptideRecord] = []
-    skipped = 0
-    for rec in incoming:
-        key = record_chemical_key(rec)
-        if key in seen:
-            skipped += 1
-            continue
-        seen.add(key)
-        unique_new.append(rec)
-    return unique_new, skipped
-
-
 def verify_system_controls(
     monomer_dict: Optional[Dict[str, dict]] = None,
 ) -> Dict[str, object]:

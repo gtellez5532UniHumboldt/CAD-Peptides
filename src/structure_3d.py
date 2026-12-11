@@ -182,6 +182,19 @@ def _format_pdb_atom(
     )
 
 
+def _apply_proline_kink(pt: np.ndarray, kink_angle: float, kink_origin: np.ndarray) -> np.ndarray:
+    """Aplica rotación acumulativa en el plano XZ para modelar quiebres de Prolina."""
+    if abs(kink_angle) < 1e-6:
+        return pt
+    rel = pt - kink_origin
+    c_k, s_k = math.cos(kink_angle), math.sin(kink_angle)
+    rot = np.array(
+        [rel[0] * c_k + rel[2] * s_k, rel[1], -rel[0] * s_k + rel[2] * c_k],
+        dtype=float,
+    )
+    return kink_origin + rot
+
+
 def build_idealized_alpha_helix_pdb(
     sequence: str,
     non_natural_positions: Optional[Dict[int, str]] = None,
@@ -221,26 +234,18 @@ def build_idealized_alpha_helix_pdb(
             kink_angle += math.radians(22.0)
             kink_origin = ca_local.copy()
 
-        def _apply_kink(pt: np.ndarray) -> np.ndarray:
-            if abs(kink_angle) < 1e-6:
-                return pt
-            rel = pt - kink_origin
-            c_k, s_k = math.cos(kink_angle), math.sin(kink_angle)
-            # Rotación en plano XZ
-            rot = np.array(
-                [rel[0] * c_k + rel[2] * s_k, rel[1], -rel[0] * s_k + rel[2] * c_k],
-                dtype=float,
-            )
-            return kink_origin + rot
-
-        ca = _apply_kink(ca_local)
+        ca = _apply_proline_kink(ca_local, kink_angle, kink_origin)
         radial = np.array([math.cos(theta), math.sin(theta), 0.0], dtype=float)
         tangent = np.array([-math.sin(theta), math.cos(theta), 0.45], dtype=float)
         tangent /= float(np.linalg.norm(tangent))
 
-        n_pt = _apply_kink(ca_local - 1.25 * tangent - 0.35 * radial)
-        c_pt = _apply_kink(ca_local + 1.25 * tangent - 0.30 * radial)
-        o_pt = _apply_kink(ca_local + 1.55 * tangent + 0.55 * np.array([0.0, 0.0, 1.0]) + 0.45 * radial)
+        n_pt = _apply_proline_kink(ca_local - 1.25 * tangent - 0.35 * radial, kink_angle, kink_origin)
+        c_pt = _apply_proline_kink(ca_local + 1.25 * tangent - 0.30 * radial, kink_angle, kink_origin)
+        o_pt = _apply_proline_kink(
+            ca_local + 1.55 * tangent + 0.55 * np.array([0.0, 0.0, 1.0]) + 0.45 * radial,
+            kink_angle,
+            kink_origin,
+        )
 
         # B-factor = 0.0 en modelo idealizado (sin pLDDT simulado)
         bf = 0.0
@@ -259,7 +264,7 @@ def build_idealized_alpha_helix_pdb(
             is_d_aa = str(nnaas.get(res_seq, "")).startswith("d") and len(str(nnaas.get(res_seq, ""))) == 2
             z_bias = -0.35 if is_d_aa else 0.15
             cb_local = ca_local + cb_dist * radial + np.array([0.0, 0.0, z_bias], dtype=float)
-            cb = _apply_kink(cb_local)
+            cb = _apply_proline_kink(cb_local, kink_angle, kink_origin)
             lines.append(_format_pdb_atom(serial, "CB", res_name, "A", res_seq, cb[0], cb[1], cb[2], bf, "C"))
             serial += 1
 

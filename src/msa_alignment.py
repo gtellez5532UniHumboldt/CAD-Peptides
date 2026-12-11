@@ -39,6 +39,7 @@ from scipy.cluster.hierarchy import linkage, optimal_leaf_ordering, to_tree
 from scipy.spatial.distance import squareform
 
 from src.constants import AA_TO_IDX, STANDARD_AAS
+
 GAP_IDX: int = 20
 
 # Grupos oficiales de similitud Clustal (Gonnet PAM 250)
@@ -179,8 +180,8 @@ def _pairwise_global_identity(seq_a: str, seq_b: str, aligner: PairwiseAligner) 
     # Recorrer bloques alineados para contar coincidencias exactas y longitud alineada
     aligned_a, aligned_b = aln.aligned
     matches = 0
-    for (s1, e1), (s2, e2) in zip(aligned_a, aligned_b):
-        for ca, cb in zip(seq_a[s1:e1], seq_b[s2:e2]):
+    for (s1, e1), (s2, e2) in zip(aligned_a, aligned_b, strict=False):
+        for ca, cb in zip(seq_a[s1:e1], seq_b[s2:e2], strict=False):
             if ca == cb:
                 matches += 1
     aln_len = max(len(seq_a), len(seq_b), int(aln.shape[1]) if hasattr(aln, "shape") else len(seq_a))
@@ -456,7 +457,7 @@ def _align_progressive_blosum62(
 
     ordered_ids, ordered_aligned = _align_subtree(root_node)
     aligned = [""] * n
-    for orig_idx, aln_s in zip(ordered_ids, ordered_aligned):
+    for orig_idx, aln_s in zip(ordered_ids, ordered_aligned, strict=False):
         aligned[orig_idx] = aln_s
 
     # 4. Refinamiento iterativo ligero (secuencia contra perfil del resto)
@@ -610,7 +611,7 @@ def compute_percent_identity_matrix(aligned_seqs: Sequence[str]) -> np.ndarray:
             sj = aligned_seqs[j]
             matches = 0
             compared = 0
-            for ca, cb in zip(si, sj):
+            for ca, cb in zip(si, sj, strict=False):
                 if ca == "-" and cb == "-":
                     continue
                 compared += 1
@@ -644,7 +645,7 @@ def format_clustal_aln(
 
     for start in range(0, aln_len, block_width):
         end = min(aln_len, start + block_width)
-        for idx, (lbl, seq) in enumerate(zip(labels, aligned_seqs)):
+        for idx, (lbl, seq) in enumerate(zip(labels, aligned_seqs, strict=False)):
             chunk = seq[start:end]
             cum_counts[idx] += sum(1 for c in chunk if c != "-")
             lines.append(f"{lbl.ljust(pad_w)}{chunk}  {cum_counts[idx]}")
@@ -660,7 +661,7 @@ def format_aligned_fasta(
 ) -> str:
     """Exporta el alineamiento múltiple en formato Aligned FASTA (`.fasta`)."""
     blocks: List[str] = []
-    for e, seq in zip(entries, aligned_seqs):
+    for e, seq in zip(entries, aligned_seqs, strict=False):
         header = f">{e.name} | {e.group_label} | {e.origin_type}"
         blocks.append(f"{header}\n{seq}")
     return "\n".join(blocks) + ("\n" if blocks else "")
@@ -845,7 +846,7 @@ def render_rasmol_alignment_html(
             ruler_cells.append("<span class='rc'>·</span>")
 
     rows_html: List[str] = []
-    for idx, (entry, aln_seq) in enumerate(zip(result.entries, result.aligned_sequences)):
+    for idx, (entry, aln_seq) in enumerate(zip(result.entries, result.aligned_sequences, strict=False)):
         bg_badge, fg_badge = _badge_style_for_group(entry.origin_type, entry.group_label)
         id_vs_ref = float(result.identity_matrix[idx, ref_i])
         safe_name = html.escape(entry.name)

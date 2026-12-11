@@ -17,7 +17,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from src.autopilot_agent import AutopilotConfig, ChemicalSpaceOptions, run_autopilot_round
 from src.database_mod3 import PeptideVaultDB
@@ -57,13 +56,13 @@ def test_wetlab_r1_to_r2_calibration_loocv_and_parallel_acp_activation(tmp_path:
         motor_b_generations=4,
         campaigns_root=tmp_path,
     )
-    res_r1 = run_autopilot_round(cfg_r1)
+    run_autopilot_round(cfg_r1)
     c_dir = tmp_path / "camp_cal_demo"
     snap_r1 = json.loads((c_dir / "round_1" / "prediction_snapshot.json").read_text(encoding="utf-8"))
 
     # 2. Simular resultados Wet-Lab R1 con sesgo sistemático + censura >128 uM en HC50 (solo AMP + HC50)
     lines = ["campaign_id,round_num,batch_id,name,raw_sequence,assay_type,target_name,value,unit,notes"]
-    for idx, row in enumerate(snap_r1):
+    for _idx, row in enumerate(snap_r1):
         # Sesgo sistemático realista de familia: MIC real es ~2.5x mayor al predicho base + dependencia con carga
         delta_q = float(row["net_charge_ph7_4"]) - float(snap_r1[0]["net_charge_ph7_4"])
         obs_mic = max(1.5, float(row["estimated_mic_um"]) * (2.6 * (0.85 ** max(-2.0, delta_q))))

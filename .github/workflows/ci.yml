@@ -19,23 +19,28 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Install core dependencies
+      - name: Install core and quality dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install optuna py3Dmol lightgbm mapie pyyaml
+          pip install -r requirements-dev.txt
+          pip install optuna py3Dmol lightgbm
 
       - name: Validate CITATION.cff YAML syntax
         run: |
           python -c "import yaml, pathlib; data = yaml.safe_load(pathlib.Path('CITATION.cff').read_text(encoding='utf-8')); assert data['license'] == 'Apache-2.0'; print('CITATION.cff OK:', data['title'])"
 
-      - name: Syntax check all Python modules
+      - name: Syntax check all Python packages recursively
         run: |
-          python -m py_compile app.py src/*.py scripts/*.py
+          python -m compileall -q app.py src ui scripts tests
 
-      - name: Run isolated pytest suite (CPU / without downloading ESM-2 or ESMFold weights)
+      - name: Static lint check (Ruff)
+        run: |
+          ruff check app.py src ui scripts tests
+
+      - name: Run isolated pytest suite with coverage (CPU / without heavy weights)
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           PYTHONPATH: "."
         run: |
-          python -m pytest -q tests/ -k "not test_safe_device_detection_and_real_esm2_embeddings_with_duckdb_cache and not test_real_esm2_zero_shot_masked_llr_conservation"
+          python -m pytest -q tests/ --cov=src --cov-report=term-missing -k "not test_safe_device_detection_and_real_esm2_embeddings_with_duckdb_cache and not test_real_esm2_zero_shot_masked_llr_conservation"

@@ -144,7 +144,7 @@ def censored_spearman(
     o_adj = np.array(
         [
             float(v) * (1.25 if (op or "=") == ">" else (0.75 if (op or "=") == "<" else 1.0))
-            for v, op in zip(obs, ops)
+            for v, op in zip(obs, ops, strict=False)
         ],
         dtype=float,
     )
@@ -408,7 +408,7 @@ def _build_seed_delta_vector(
     s_seq = str(seed_feats.get("canonical_sequence") or "")
     ham = float(candidate_feats.get("hamming_to_seed") or 0.0)
     if ham == 0.0 and c_seq and s_seq and len(c_seq) == len(s_seq) and c_seq != s_seq:
-        ham = float(sum(1 for a, b in zip(c_seq, s_seq) if a != b))
+        ham = float(sum(1 for a, b in zip(c_seq, s_seq, strict=False) if a != b))
     return np.array(
         [
             float(candidate_feats["net_charge_ph7_4"]) - float(seed_feats.get("net_charge_ph7_4", 0.0)),
@@ -553,9 +553,9 @@ def evaluate_family_validation_scorecard(
 
     # Métricas AMP
     if amp_obs:
-        amp_errs = [censored_log10_abs_error(p, o, op) for p, o, op in zip(amp_preds, amp_obs, amp_ops)]
-        best_mic = min(o for o, op in zip(amp_obs, amp_ops) if op != ">") if any(op != ">" for op in amp_ops) else min(amp_obs)
-        active_hits = [1.0 if (o <= 16.0 and op in ("=", "<")) else 0.0 for o, op in zip(amp_obs, amp_ops)]
+        amp_errs = [censored_log10_abs_error(p, o, op) for p, o, op in zip(amp_preds, amp_obs, amp_ops, strict=False)]
+        best_mic = min(o for o, op in zip(amp_obs, amp_ops, strict=False) if op != ">") if any(op != ">" for op in amp_ops) else min(amp_obs)
+        active_hits = [1.0 if (o <= 16.0 and op in ("=", "<")) else 0.0 for o, op in zip(amp_obs, amp_ops, strict=False)]
         amp_metrics = {
             "status": "evaluated",
             "n_matched": len(amp_obs),
@@ -573,9 +573,9 @@ def evaluate_family_validation_scorecard(
 
     # Métricas ACP (canal paralelo)
     if acp_obs:
-        acp_errs = [censored_log10_abs_error(p, o, op) for p, o, op in zip(acp_preds, acp_obs, acp_ops)]
-        best_ic50 = min(o for o, op in zip(acp_obs, acp_ops) if op != ">") if any(op != ">" for op in acp_ops) else min(acp_obs)
-        active_hits_acp = [1.0 if (o <= 20.0 and op in ("=", "<")) else 0.0 for o, op in zip(acp_obs, acp_ops)]
+        acp_errs = [censored_log10_abs_error(p, o, op) for p, o, op in zip(acp_preds, acp_obs, acp_ops, strict=False)]
+        best_ic50 = min(o for o, op in zip(acp_obs, acp_ops, strict=False) if op != ">") if any(op != ">" for op in acp_ops) else min(acp_obs)
+        active_hits_acp = [1.0 if (o <= 20.0 and op in ("=", "<")) else 0.0 for o, op in zip(acp_obs, acp_ops, strict=False)]
         acp_metrics = {
             "status": "evaluated",
             "n_matched": len(acp_obs),
@@ -597,7 +597,7 @@ def evaluate_family_validation_scorecard(
 
     # Métricas Seguridad
     if hc_obs:
-        hc_errs = [censored_log10_abs_error(p, o, op) for p, o, op in zip(hc_preds, hc_obs, hc_ops)]
+        hc_errs = [censored_log10_abs_error(p, o, op) for p, o, op in zip(hc_preds, hc_obs, hc_ops, strict=False)]
         safety_metrics = {
             "status": "evaluated",
             "n_hc50": len(hc_obs),
@@ -642,10 +642,10 @@ def evaluate_family_validation_scorecard(
                 o_op_list.append(str(item["obs"].get(op_field) or "="))
             if not p_um_list:
                 continue
-            errs = [censored_log10_abs_error(p, o, op) for p, o, op in zip(p_um_list, o_um_list, o_op_list)]
+            errs = [censored_log10_abs_error(p, o, op) for p, o, op in zip(p_um_list, o_um_list, o_op_list, strict=False)]
             signed = [
                 censored_log10_signed_residual(math.log10(p), math.log10(o), op)
-                for p, o, op in zip(p_um_list, o_um_list, o_op_list)
+                for p, o, op in zip(p_um_list, o_um_list, o_op_list, strict=False)
             ]
             predictor_bench.append(
                 {

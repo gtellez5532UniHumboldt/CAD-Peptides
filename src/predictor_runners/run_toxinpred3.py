@@ -39,7 +39,7 @@ def main() -> int:
 
     valid_records: List[Tuple[str, str]] = []
     id_to_raw: Dict[str, str] = {}
-    for idx, (sid, seq) in enumerate(records):
+    for idx, (_sid, seq) in enumerate(records):
         clean = re.sub(r"[^ACDEFGHIKLMNPQRSTVWY]", "", seq.upper())
         if len(clean) >= 2:
             tag = f"tp_{idx}"

@@ -88,7 +88,7 @@ def plot_chemical_space_manifold_2d(
         is_sel = pool_sub["id"].isin(sel_set).to_numpy()
         pool_sizes = [22 if s else 16 for s in is_sel] if sel_set else 16
         pool_colors = ["#38BDF8" if s else "#F59E0B" for s in is_sel] if sel_set else "#F59E0B"
-        pool_labels = [f"⭐ {n}" if s else n for n, s in zip(pool_sub["name"], is_sel)] if sel_set else pool_sub["name"]
+        pool_labels = [f"⭐ {n}" if s else n for n, s in zip(pool_sub["name"], is_sel, strict=False)] if sel_set else pool_sub["name"]
         fig.add_trace(
             go.Scatter(
                 x=pool_sub["proj_x"],
@@ -193,7 +193,7 @@ def plot_som_kohonen_map(
         is_sel = [str(b.get("id", "")) in sel_set for b in pool_bmus]
         sizes = [22 if s else 15 for s in is_sel] if sel_set else 15
         colors = ["#38BDF8" if s else "#F59E0B" for s in is_sel] if sel_set else "#F59E0B"
-        labels = [f"⭐ {b['name']}" if s else b["name"] for b, s in zip(pool_bmus, is_sel)] if sel_set else [b["name"] for b in pool_bmus]
+        labels = [f"⭐ {b['name']}" if s else b["name"] for b, s in zip(pool_bmus, is_sel, strict=False)] if sel_set else [b["name"] for b in pool_bmus]
         fig.add_trace(
             go.Scatter(
                 x=[f"SOM_X{b['bmu_x']}" for b in pool_bmus],

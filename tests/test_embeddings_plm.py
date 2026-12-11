@@ -6,7 +6,6 @@ fingerprints RDKit Morgan/ECFP4 y caché persistente en DuckDB (tests/test_embed
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
 from src.embeddings_plm import (
     DEFAULT_ESM2_MODEL_ID,

@@ -318,7 +318,7 @@ with tab_run:
         st.caption("Severidad de cuello de botella: `0.00` = Óptimo (sin problema) → `1.00` = Crítico.")
         b_items = list(d_rep.bottlenecks.items())
         b_cols = st.columns(len(b_items))
-        for col_b, (bk, bval) in zip(b_cols, b_items):
+        for col_b, (bk, bval) in zip(b_cols, b_items, strict=False):
             if bval < 0.20:
                 d_txt, d_col = "OK", "off"
             elif bval < 0.50:

@@ -6,7 +6,6 @@ parseo numérico/categorías y no-fuga en k-NN / UMAP (tests/test_database_isola
 from __future__ import annotations
 
 import sqlite3
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -19,7 +18,6 @@ from src.database_mod3 import (
     _safe_float,
     compute_2d_manifold_projection,
     compute_pairwise_identity_pct,
-    find_nearest_neighbors,
     normalize_activity_category,
 )
 from src.ingest_panel0 import get_reference_control_records

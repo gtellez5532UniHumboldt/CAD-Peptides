@@ -419,7 +419,7 @@ def _sample_stratified_sequences(
             ]
             for aa_combo in itertools.product(*aa_options_per_pos):
                 seq_list = list(base_seq)
-                for p_idx, new_aa in zip(pos_tuple, aa_combo):
+                for p_idx, new_aa in zip(pos_tuple, aa_combo, strict=False):
                     seq_list[p_idx - 1] = new_aa
                 new_seq = "".join(seq_list)
                 if new_seq != base_seq and new_seq not in candidate_seqs:

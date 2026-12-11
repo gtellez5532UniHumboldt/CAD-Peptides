@@ -90,6 +90,7 @@ def test_predictor_runners_common_read_fasta_and_standalone_imports(tmp_path: Pa
 
 def test_update_selected_peptide_ids_dedup_and_no_noop_rerun() -> None:
     from types import SimpleNamespace
+
     from ui.state import update_selected_peptide_ids
 
     reruns: list[bool] = []

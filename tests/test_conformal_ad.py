@@ -6,10 +6,8 @@ en Panel 4 (tests/test_conformal_ad.py).
 
 from __future__ import annotations
 
-import pytest
-
-from src.database_mod3 import PeptideVaultDB, compute_pairwise_identity_pct
-from src.descriptors_mod1 import compute_descriptors, compute_helical_vector, enrich_peptide_record
+from src.database_mod3 import PeptideVaultDB
+from src.descriptors_mod1 import compute_descriptors, compute_helical_vector
 from src.embeddings_plm import DEFAULT_ESM2_MODEL_ID, PLMEmbeddingEngine
 from src.functional_mod2 import evaluate_pool_with_plm_conformal
 from src.ingest_panel0 import get_reference_control_records, load_monomer_dictionary
@@ -18,7 +16,7 @@ from src.ml_predictors_mod2 import (
     cluster_sequences_by_identity,
     split_clusters_train_calibration,
 )
-from src.models import FilterConfig, PeptideRecord
+from src.models import FilterConfig
 from src.mutator_panel4 import (
     compute_positional_conservation_guide,
     run_infill_mutator_nsga2,

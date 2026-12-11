@@ -1,0 +1,59 @@
+[project]
+name = "cad-peptides"
+version = "1.0.0"
+description = "Rational AMP/ACP peptide design, multi-fidelity prediction, DBTL autopilot, and family wet-lab calibration."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+markers = [
+    "unit: fast isolated unit tests without network, GPU, or external sidecars",
+    "integration: tests exercising DuckDB persistence, campaign bundles, or multipage UI",
+    "slow: tests training PLM suites, running UMAP/Optuna, or invoking local sidecar predictors",
+]
+
+[tool.coverage.run]
+source = ["src"]
+omit = [
+    "src/__init__.py",
+    "src/predictor_runners/*",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+exclude = [
+    ".venv",
+    ".predictors",
+    ".git",
+    "data",
+    "odd",
+    "__pycache__",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"app.py" = ["E402"]
+"scripts/*.py" = ["E402"]
+"src/predictor_runners/run_*.py" = ["E402"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_ignores = true
+check_untyped_defs = true
+exclude = '(\.venv|\.predictors|data|odd)'

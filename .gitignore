@@ -22,6 +22,7 @@ build/
 *.key
 
 # Local analytical databases, caches & private wet-lab/session data
+data/campaigns/
 data/peptide_vault.*
 data/wetlab_assays.*
 data/cache/

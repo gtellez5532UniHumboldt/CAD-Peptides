@@ -328,7 +328,7 @@ class _InfillSearchContext:
                 smiles_list=[r.chem_info.smiles for r in built_records],
                 engine=self.plm_engine,
             )
-            for rec, cp in zip(built_records, conf_preds):
+            for rec, cp in zip(built_records, conf_preds, strict=False):
                 apply_conformal_plm_result_to_record(rec, cp, filter_cfg=self.filter_cfg)
 
         base_charge = self.seed_record.descriptors.net_charge_ph7_4
@@ -338,7 +338,7 @@ class _InfillSearchContext:
         base_hc50 = self.seed_record.functional.hc50_um
         base_hl = self.seed_record.functional.half_life_min
 
-        for rec, (raw_key, mut_list, mut_pos, llr_delta) in zip(built_records, built_meta):
+        for rec, (raw_key, mut_list, mut_pos, llr_delta) in zip(built_records, built_meta, strict=False):
             hamming = len(mut_list)
             flat = rec.to_flat_dict()
             val_x = float(flat.get(self.x_col, 0.0))
@@ -865,14 +865,18 @@ def _run_native_discrete_nsga(
                 rank_map[idx_p] = f_idx
                 crowd_map[idx_p] = c_dists.get(idx_p, 0.0)
 
-        def _tournament_select() -> np.ndarray:
-            i1, i2 = rng_nat.randrange(len(pop_vecs)), rng_nat.randrange(len(pop_vecs))
-            r1, r2 = rank_map.get(i1, 99), rank_map.get(i2, 99)
+        def _tournament_select(
+            _pv: Sequence[np.ndarray] = pop_vecs,
+            _rm: Dict[int, int] = rank_map,
+            _cm: Dict[int, float] = crowd_map,
+        ) -> np.ndarray:
+            i1, i2 = rng_nat.randrange(len(_pv)), rng_nat.randrange(len(_pv))
+            r1, r2 = _rm.get(i1, 99), _rm.get(i2, 99)
             if r1 < r2:
-                return pop_vecs[i1]
+                return _pv[i1]
             if r2 < r1:
-                return pop_vecs[i2]
-            return pop_vecs[i1] if crowd_map.get(i1, 0.0) >= crowd_map.get(i2, 0.0) else pop_vecs[i2]
+                return _pv[i2]
+            return _pv[i1] if _cm.get(i1, 0.0) >= _cm.get(i2, 0.0) else _pv[i2]
 
         offspring_vecs: List[np.ndarray] = []
         offspring_attempts = 0

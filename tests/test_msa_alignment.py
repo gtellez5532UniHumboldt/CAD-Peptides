@@ -13,8 +13,8 @@ import numpy as np
 from src.ingest_panel0 import get_reference_control_records, load_monomer_dictionary
 from src.models import FilterConfig
 from src.msa_alignment import (
-    MSASequenceInput,
     RASMOL_AA_COLORS,
+    MSASequenceInput,
     compute_clustal_conservation,
     plot_msa_conservation_profile,
     plot_msa_identity_matrix,
@@ -65,7 +65,7 @@ def test_progressive_blosum62_msa_preserves_residues_and_aligns_variable_lengths
     assert len(res.column_conservation) == res.alignment_length
 
     # Degapping every aligned sequence must reconstruct its exact original sequence
-    for entry, aln_s in zip(res.entries, res.aligned_sequences):
+    for entry, aln_s in zip(res.entries, res.aligned_sequences, strict=False):
         assert len(aln_s) == res.alignment_length
         assert aln_s.replace("-", "") == entry.sequence
 

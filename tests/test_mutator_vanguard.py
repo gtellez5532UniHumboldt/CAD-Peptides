@@ -11,7 +11,6 @@ import numpy as np
 import pytest
 
 from src.ingest_panel0 import get_reference_control_records, load_monomer_dictionary
-from src.models import FilterConfig
 from src.mutator_panel4 import (
     ALL_CANONICAL_AAS,
     plot_infill_chemical_space_trajectory,

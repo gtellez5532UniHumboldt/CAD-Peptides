@@ -154,7 +154,7 @@ else:
         ]
         p4_default_locked = [
             opt
-            for opt, pt in zip(p4_pos_options, p4_seed_rec.helical.wheel_points)
+            for opt, pt in zip(p4_pos_options, p4_seed_rec.helical.wheel_points, strict=False)
             if pt.index in p4_seed_rec.locked_positions
         ]
         p4_selected_locks = st.multiselect(

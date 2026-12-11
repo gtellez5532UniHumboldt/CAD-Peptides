@@ -1458,7 +1458,7 @@ def evaluate_pool_with_plm_conformal(
         smiles_list=[r.chem_info.smiles for r in valid_recs],
         engine=engine,
     )
-    for rec, pred in zip(valid_recs, preds):
+    for rec, pred in zip(valid_recs, preds, strict=False):
         apply_conformal_plm_result_to_record(
             rec,
             pred,
@@ -1855,7 +1855,7 @@ def plot_viability_quadrants(
         line_widths = [3.5 if s else 1.4 for s in is_sel]
         labels = [
             f"⭐ {n}" if s else ("" if len(df) > 15 else n)
-            for n, s in zip(df["name"], is_sel)
+            for n, s in zip(df["name"], is_sel, strict=False)
         ]
         opacities = [1.0 if s else 0.65 for s in is_sel]
     else:
@@ -1863,7 +1863,7 @@ def plot_viability_quadrants(
         line_widths = 1.8
         if len(df) > 15:
             top5_idx = set(df["desirability_score"].astype(float).nlargest(5).index.tolist())
-            labels = [n if idx in top5_idx else "" for idx, n in zip(df.index, df["name"])]
+            labels = [n if idx in top5_idx else "" for idx, n in zip(df.index, df["name"], strict=False)]
         else:
             labels = df["name"]
         opacities = 0.92
@@ -2156,7 +2156,7 @@ def plot_cavaco_halflife_breakdown(records: Sequence[PeptideRecord]) -> "go.Figu
             text=[f"{v:.1f} min" for v in t_vals],
             textposition="outside",
             marker_color=colors,
-            customdata=list(zip(np_pcts, has_trp, [r.descriptors.pi for r in records])),
+            customdata=list(zip(np_pcts, has_trp, [r.descriptors.pi for r in records], strict=False)),
             hovertemplate=(
                 "<b>%{x}</b><br>"
                 "Vida Media (t1/2 Cavaco): %{y:.2f} min<br>"
