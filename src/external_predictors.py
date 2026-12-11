@@ -185,6 +185,68 @@ def _hemopi2_models_exist(root: Optional[Path] = None) -> bool:
     return False
 
 
+def _detect_macrel(base: Path, resolver: Callable[[str], Optional[str]]) -> Tuple[bool, str]:
+    if _sidecar_exe("macrel", "macrel", base) or resolver("macrel"):
+        return True, "Modelo Oficial Local (Macrel 1.6.1 ONNX)"
+    return False, "Heurística QSAR Local (CLI/Sidecar no instalado)"
+
+
+def _detect_ampeppy(base: Path, resolver: Callable[[str], Optional[str]]) -> Tuple[bool, str]:
+    exe = _sidecar_exe("sk131", "ampep", base) or resolver("ampep")
+    model_path = base / "repos" / "amPEPpy" / "pretrained_models" / "amPEP.model"
+    if exe and model_path.exists():
+        return True, "Modelo Oficial Local (amPEPpy 1.1.0 RF-CTD)"
+    return False, "Heurística QSAR Local (CLI/Sidecar no instalado)"
+
+
+def _detect_pyampa(base: Path, _resolver: Callable[[str], Optional[str]]) -> Tuple[bool, str]:
+    py_exe = _sidecar_python("sk122", base)
+    repo_dir = base / "repos" / "PyAMPA"
+    runner = RUNNERS_DIR / "run_pyampa.py"
+    if py_exe and (repo_dir / "AMPValidate.pkl").exists() and (repo_dir / "activities_model.pkl").exists() and runner.exists():
+        return True, "Modelo Oficial Local (PyAMPA 5-RF + 11 Cepas)"
+    return False, "Heurística QSAR Local (Sidecar PyAMPA no instalado)"
+
+
+def _detect_toxinpred3(base: Path, resolver: Callable[[str], Optional[str]]) -> Tuple[bool, str]:
+    py_exe = _sidecar_python("sk122", base)
+    tp_exe = _sidecar_exe("sk122", "toxinpred3", base)
+    if py_exe and tp_exe and (RUNNERS_DIR / "run_toxinpred3.py").exists():
+        return True, "Modelo Oficial Local (ToxinPred 3.0 Extra-Trees)"
+    if resolver("toxinpred3"):
+        return True, "CLI Externo (toxinpred3)"
+    return False, "Heurística QSAR Local (CLI/Sidecar no instalado)"
+
+
+def _detect_hemopi2(base: Path, _resolver: Callable[[str], Optional[str]]) -> Tuple[bool, str]:
+    if _sidecar_python("sk131", base) and _hemopi2_models_exist(base) and (RUNNERS_DIR / "run_hemopi2.py").exists():
+        return True, "Modelo Oficial Local (HemoPI 2.0 Clf + Reg HC50)"
+    return False, "Heurística QSAR Local (Sidecar HemoPI2 no instalado)"
+
+
+def _detect_anticp2(_base: Path, resolver: Callable[[str], Optional[str]]) -> Tuple[bool, str]:
+    if resolver("anticp2"):
+        return True, "CLI Externo (anticp2)"
+    return False, "Heurística QSAR Local (CLI no instalado)"
+
+
+def _detect_mtl_acp(base: Path, root: Optional[Path]) -> Tuple[bool, str]:
+    override_dir = (base / "mtl_peptide_classifier") if (root is not None or base != _DEFAULT_PREDICTORS_ROOT) else None
+    if is_mtl_acp_installed(override_dir):
+        return True, "Modelo Oficial Local (MTL-Peptide ESM2-650M)"
+    return False, "Heurística QSAR Local (Pesos MTL-ESM2 no descargados)"
+
+
+_CONNECTOR_DETECTORS: Dict[str, Callable[[Path, Callable[[str], Optional[str]]], Tuple[bool, str]]] = {
+    "macrel": _detect_macrel,
+    "ampeppy": _detect_ampeppy,
+    "pyampa": _detect_pyampa,
+    "toxinpred3": _detect_toxinpred3,
+    "hemopi2": _detect_hemopi2,
+    "anticp2": _detect_anticp2,
+}
+
+
 def _detect_connector_installed(
     key: str,
     root: Optional[Path] = None,
@@ -192,56 +254,11 @@ def _detect_connector_installed(
 ) -> Tuple[bool, str]:
     base = root or PREDICTORS_ROOT
     resolver = which_fn or shutil.which
-
-    if key == "macrel":
-        exe = _sidecar_exe("macrel", "macrel", base) or resolver("macrel")
-        if exe:
-            return True, "Modelo Oficial Local (Macrel 1.6.1 ONNX)"
-        return False, "Heurística QSAR Local (CLI/Sidecar no instalado)"
-
-    if key == "ampeppy":
-        exe = _sidecar_exe("sk131", "ampep", base) or resolver("ampep")
-        model_path = base / "repos" / "amPEPpy" / "pretrained_models" / "amPEP.model"
-        if exe and model_path.exists():
-            return True, "Modelo Oficial Local (amPEPpy 1.1.0 RF-CTD)"
-        return False, "Heurística QSAR Local (CLI/Sidecar no instalado)"
-
-    if key == "pyampa":
-        py_exe = _sidecar_python("sk122", base)
-        repo_dir = base / "repos" / "PyAMPA"
-        runner = RUNNERS_DIR / "run_pyampa.py"
-        if py_exe and (repo_dir / "AMPValidate.pkl").exists() and (repo_dir / "activities_model.pkl").exists() and runner.exists():
-            return True, "Modelo Oficial Local (PyAMPA 5-RF + 11 Cepas)"
-        return False, "Heurística QSAR Local (Sidecar PyAMPA no instalado)"
-
-    if key == "toxinpred3":
-        py_exe = _sidecar_python("sk122", base)
-        tp_exe = _sidecar_exe("sk122", "toxinpred3", base)
-        runner = RUNNERS_DIR / "run_toxinpred3.py"
-        if py_exe and tp_exe and runner.exists():
-            return True, "Modelo Oficial Local (ToxinPred 3.0 Extra-Trees)"
-        if resolver("toxinpred3"):
-            return True, "CLI Externo (toxinpred3)"
-        return False, "Heurística QSAR Local (CLI/Sidecar no instalado)"
-
-    if key == "hemopi2":
-        py_exe = _sidecar_python("sk131", base)
-        runner = RUNNERS_DIR / "run_hemopi2.py"
-        if py_exe and _hemopi2_models_exist(base) and runner.exists():
-            return True, "Modelo Oficial Local (HemoPI 2.0 Clf + Reg HC50)"
-        return False, "Heurística QSAR Local (Sidecar HemoPI2 no instalado)"
-
-    if key == "anticp2":
-        if resolver("anticp2"):
-            return True, "CLI Externo (anticp2)"
-        return False, "Heurística QSAR Local (CLI no instalado)"
-
     if key == "mtl_acp":
-        override_dir = (base / "mtl_peptide_classifier") if (root is not None or base != _DEFAULT_PREDICTORS_ROOT) else None
-        if is_mtl_acp_installed(override_dir):
-            return True, "Modelo Oficial Local (MTL-Peptide ESM2-650M)"
-        return False, "Heurística QSAR Local (Pesos MTL-ESM2 no descargados)"
-
+        return _detect_mtl_acp(base, root)
+    detector = _CONNECTOR_DETECTORS.get(key)
+    if detector is not None:
+        return detector(base, resolver)
     return False, "Heurística QSAR Local (Sin adaptador local — Solo Web)"
 
 
