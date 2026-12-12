@@ -22,6 +22,45 @@ from src.ingest_panel0 import (
 from src.models import FilterConfig, PeptideRecord
 from src.session_manager import delete_peptides_from_pool
 from src.structure_3d import LocalESMFoldEngine, get_default_local_esmfold_engine
+from ui.session_schema import (
+    DYNAMIC_WIDGET_EXACT_KEYS,
+    DYNAMIC_WIDGET_PREFIXES,
+    STATE_DEFAULT_FACTORIES,
+    ActivePageContext,
+    AppSessionState,
+    get_app_state,
+)
+
+__all__ = [
+    "DYNAMIC_WIDGET_EXACT_KEYS",
+    "DYNAMIC_WIDGET_PREFIXES",
+    "STATE_DEFAULT_FACTORIES",
+    "ActivePageContext",
+    "AppSessionState",
+    "apply_pending_widget_updates",
+    "capture_undo_snapshot",
+    "clear_pending_destructive_action",
+    "clear_selection_trackers",
+    "ensure_generation_active",
+    "execute_destructive_action",
+    "get_active_context",
+    "get_app_state",
+    "get_cached_local_esmfold_engine",
+    "get_cached_monomer_dict",
+    "get_cached_plm_engine",
+    "get_cached_system_control_check",
+    "get_cached_vault_db",
+    "get_page_context",
+    "init_session_state",
+    "invalidate_derived_caches",
+    "load_vault_df_cached",
+    "purge_dynamic_widget_keys",
+    "render_destructive_action_dialog",
+    "reset_session_for_new_project",
+    "restore_undo_snapshot",
+    "set_infill_target_point",
+    "update_selected_peptide_ids",
+]
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -167,46 +206,8 @@ def apply_pending_widget_updates() -> None:
 
 def purge_dynamic_widget_keys() -> None:
     """Elimina claves de widgets dinámicos al cargar/reiniciar una sesión para evitar fugas."""
-    prefixes = (
-        "toggle_pool_",
-        "sb_highlight_gen_",
-        "sb_rename_",
-        "lock_sel_",
-        "p4_lock_multiselect_",
-        "chk_esm2_guide_",
-        "mb_tx_",
-        "mb_ty_",
-        "mb_tolx_",
-        "mb_toly_",
-        "_prev_tbl_",
-        "_prev_plt_",
-    )
-    exact_keys = (
-        "_sb_last_synced_sel",
-        "_m3_knn_last_sel",
-        "knn_query_id_sel",
-        "mod3_msa_gens_sel",
-        "mod3_msa_extra_db_sel",
-        "mod3_msa_ref_sel",
-        "m1_primary_pep_sel",
-        "m1_secondary_pep_sel",
-        "p0_trunc_parent_id",
-        "seed_parent_select_id",
-        "p4_seed_selector_id",
-        "ma_wheel_inspect",
-        "ma_reinject_multiselect",
-        "mb_reinject_multiselect",
-        "p5_selected_3d_ids",
-        "p5_inspect_3d_id",
-        "p5_bo_sel",
-        "m2_min_acp_slider",
-        "m2_min_amp_slider",
-        "m2_max_tox_slider",
-        "m2_min_hc50_slider",
-        "m2_exclude_ood_chk",
-    )
     for k in list(st.session_state.keys()):
-        if k.startswith(prefixes) or k in exact_keys:
+        if k.startswith(DYNAMIC_WIDGET_PREFIXES) or k in DYNAMIC_WIDGET_EXACT_KEYS:
             st.session_state.pop(k, None)
 
 
@@ -394,57 +395,45 @@ def render_destructive_action_dialog() -> None:
             st.rerun()
 
 
-_SESSION_DEFAULT_FACTORIES: Dict[str, Any] = {
-    "project_name": lambda: "Proyecto_Demo_CAD_Peptides",
-    "vault_version": lambda: 0,
-    "infill_target_point": lambda: None,
-    "infill_target_version": lambda: 0,
-    "selected_peptide_ids": list,
-    "active_generations": dict,
-    "p4_motor_a_results": lambda: None,
-    "p4_motor_b_results": lambda: None,
-    "p4_cross_cache": dict,
-    "mod3_topology_cache": dict,
-    "mod3_last_knn_hits": list,
-    "prepared_session_json_bytes": lambda: None,
-    "prepared_global_report": lambda: None,
-    "p5_structure_3d_reports": dict,
-    "p5_al_candidates": lambda: None,
-    "p5_bo_result": lambda: None,
-}
-
-
 def init_session_state() -> None:
     """Inicializa el pool activo, bóveda analítica, selección sincronizada y controles de sesión."""
-    if "monomer_dict" not in st.session_state:
-        st.session_state["monomer_dict"] = get_cached_monomer_dict()
-    if "filter_config" not in st.session_state:
-        st.session_state["filter_config"] = FilterConfig(
+    state = get_app_state()
+    if "monomer_dict" not in state.raw:
+        state.monomer_dict = get_cached_monomer_dict()
+    if "filter_config" not in state.raw:
+        state.filter_config = FilterConfig(
             min_acp_score=2.5,
             min_amp_prob=0.75,
             max_tox_hemo_sum=0.7,
             min_hc50_um=120.0,
             targeting_mode="MIXED_DUAL",
         )
-    if not st.session_state.get("pool_initialized", False):
-        st.session_state["peptide_pool"] = get_reference_control_records(
-            monomer_dict=st.session_state["monomer_dict"]
-        )
-        st.session_state["pool_initialized"] = True
-    elif "peptide_pool" not in st.session_state:
-        st.session_state["peptide_pool"] = []
-    if "vault_db" not in st.session_state:
-        st.session_state["vault_db"] = get_cached_vault_db()
-    for key, factory in _SESSION_DEFAULT_FACTORIES.items():
-        if key not in st.session_state:
-            st.session_state[key] = factory()
+    if not state.pool_initialized:
+        state.peptide_pool = get_reference_control_records(monomer_dict=state.monomer_dict)
+        state.pool_initialized = True
+    elif "peptide_pool" not in state.raw:
+        state.peptide_pool = []
+    if "vault_db" not in state.raw:
+        state.vault_db = get_cached_vault_db()
+    state.ensure_defaults()
+
+
+def get_page_context() -> ActivePageContext:
+    """Devuelve un `ActivePageContext` tipado respaldado en vivo por `st.session_state`."""
+    state = get_app_state()
+    vault_db = state.vault_db or get_cached_vault_db()
+    return ActivePageContext(
+        monomer_dict=state.monomer_dict,
+        peptide_pool=state.peptide_pool,
+        filtered_pool=state.filtered_pool,
+        vault_db=vault_db,
+        selected_ids=state.selected_peptide_ids,
+        filter_config=state.filter_config,
+        state=state,
+    )
 
 
 def get_active_context() -> Tuple[Dict[str, dict], List[PeptideRecord], List[PeptideRecord], PeptideVaultDB, List[str]]:
     """Devuelve el contexto compartido para cualquier página (`monomer_dict`, `peptide_pool`, `filtered_pool`, `vault_db`, `selected_ids`)."""
-    monomer_dict: Dict[str, dict] = st.session_state["monomer_dict"]
-    peptide_pool: List[PeptideRecord] = st.session_state["peptide_pool"]
-    filtered_pool: List[PeptideRecord] = st.session_state.get("_active_filtered_pool", peptide_pool)
-    vault_db: PeptideVaultDB = st.session_state["vault_db"]
-    selected_ids: List[str] = st.session_state.get("selected_peptide_ids", [])
-    return monomer_dict, peptide_pool, filtered_pool, vault_db, selected_ids
+    ctx = get_page_context()
+    return ctx.monomer_dict, ctx.peptide_pool, ctx.filtered_pool, ctx.vault_db, ctx.selected_ids

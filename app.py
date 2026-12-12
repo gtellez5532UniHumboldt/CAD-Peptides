@@ -20,6 +20,7 @@ from ui.components import inject_global_css, render_campaign_header
 from ui.sidebar import render_sidebar
 from ui.state import (
     apply_pending_widget_updates,
+    get_app_state,
     init_session_state,
     render_destructive_action_dialog,
 )
@@ -36,13 +37,12 @@ init_session_state()
 apply_pending_widget_updates()
 
 filtered_pool, _selected_ids = render_sidebar()
-peptide_pool = st.session_state["peptide_pool"]
-cfg_active = st.session_state["filter_config"]
+app_state = get_app_state()
 
 render_campaign_header(
     filtered_pool=filtered_pool,
-    peptide_pool=peptide_pool,
-    targeting_mode=cfg_active.targeting_mode,
+    peptide_pool=app_state.peptide_pool,
+    targeting_mode=app_state.filter_config.targeting_mode,
 )
 
 pages = [
@@ -59,5 +59,5 @@ pages = [
 pg = st.navigation(pages, position="top")
 pg.run()
 
-if st.session_state.get("_pending_destructive_action"):
+if app_state.pending_destructive_action:
     render_destructive_action_dialog()
