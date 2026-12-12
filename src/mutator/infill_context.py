@@ -308,9 +308,14 @@ class _InfillSearchContext:
             if self.obj_mode == "pareto_free_3obj"
             else ((abs(val_x - self.target_x) <= self.eff_tol_x) and (abs(val_y - self.target_y) <= self.eff_tol_y))
         )
+        use_conf_des = (
+            self.ad_guarded
+            and self.conformal_suite is not None
+            and rec.functional.prediction_source == "PLM_Conformal_90%"
+        )
         eff_des = (
             rec.functional.conservative_desirability
-            if (self.ad_guarded and self.conformal_suite is not None and rec.functional.conservative_desirability > 0.0)
+            if use_conf_des
             else rec.functional.desirability_score
         )
         potency_s, safety_s = _compute_potency_and_safety_scores(rec, self.filter_cfg, ad_guarded=self.ad_guarded)

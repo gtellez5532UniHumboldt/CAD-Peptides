@@ -72,7 +72,7 @@ CANONICAL_AA_RESIDUE_SMILES: Dict[str, str] = {
     "A": "N[C@@H](C)C(=O)",
     "V": "N[C@@H](C(C)C)C(=O)",
     "L": "N[C@@H](CC(C)C)C(=O)",
-    "I": "N[C@@H]([C@H](C)CC)C(=O)",
+    "I": "N[C@@H]([C@@H](C)CC)C(=O)",
     "F": "N[C@@H](Cc1ccccc1)C(=O)",
     "W": "N[C@@H](Cc1c[nH]c2ccccc12)C(=O)",
     "Y": "N[C@@H](Cc1ccc(O)cc1)C(=O)",
@@ -126,7 +126,7 @@ NON_NATURAL_RESIDUE_SMILES: Dict[str, str] = {
     "Nva": "N[C@@H](CCC)C(=O)",
     "Cha": "N[C@@H](CC1CCCCC1)C(=O)",
     "Cit": "N[C@@H](CCCNC(=O)N)C(=O)",
-    "Hyp": "N1[C@@H](C[C@H](O)C1)C(=O)",
+    "Hyp": "N1[C@@H](C[C@@H](O)C1)C(=O)",
 }
 
 

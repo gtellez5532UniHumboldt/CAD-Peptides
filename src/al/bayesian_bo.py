@@ -24,6 +24,45 @@ except ImportError:
     HAS_OPTUNA = False
 
 
+_FEATURE_PHYSICAL_BOUNDS: Dict[str, Tuple[Optional[float], Optional[float]]] = {
+    "hydrophobic_ratio": (0.0, 1.0),
+    "mu_h": (0.0, 1.6),
+    "aliphatic_index": (0.0, 220.0),
+    "length": (5.0, 60.0),
+    "pi": (2.0, 14.0),
+    "net_charge_ph7_4": (-10.0, 25.0),
+    "boman_index": (-4.0, 10.0),
+    "gravy": (-4.5, 4.5),
+    "charge_density": (-1.0, 1.0),
+}
+
+
+def _compute_physical_bounds(X_raw: np.ndarray, cols: Sequence[str]) -> Dict[str, Tuple[float, float]]:
+    bounds: Dict[str, Tuple[float, float]] = {}
+    for j, c in enumerate(cols):
+        lo = float(np.percentile(X_raw[:, j], 5))
+        hi = float(np.percentile(X_raw[:, j], 95))
+        phys_lo, phys_hi = _FEATURE_PHYSICAL_BOUNDS.get(c, (None, None))
+        if phys_lo is not None:
+            lo = max(phys_lo, lo)
+            hi = max(phys_lo, hi)
+        if phys_hi is not None:
+            lo = min(phys_hi, lo)
+            hi = min(phys_hi, hi)
+        if hi <= lo:
+            step = 0.05 if (phys_lo is not None and phys_hi is not None and (phys_hi - phys_lo) <= 2.0) else 0.5
+            if phys_hi is not None and lo + step <= phys_hi:
+                hi = lo + step
+            elif phys_lo is not None and hi - step >= phys_lo:
+                lo = hi - step
+            elif phys_lo is not None and phys_hi is not None:
+                lo, hi = phys_lo, phys_hi
+            else:
+                hi = lo + step
+        bounds[c] = (float(lo), float(hi))
+    return bounds
+
+
 def _row_potency_target(row: pd.Series, targeting_mode: str, cat: str) -> float:
     mic = _safe_float(row.get("reported_mic_um"))
     ic50 = _safe_float(row.get("reported_ic50_um"))
@@ -134,10 +173,7 @@ def suggest_bayesian_descriptor_targets(
     self_d, _ = nn_ad.kneighbors(X_scaled, n_neighbors=min(4, len(X_scaled)))
     ref_d = float(np.percentile(self_d[:, -1], 80)) if self_d.shape[1] > 1 else 2.0
 
-    bounds = {
-        c: (float(np.percentile(X_raw[:, j], 5)), max(float(np.percentile(X_raw[:, j], 5)) + 0.5, float(np.percentile(X_raw[:, j], 95))))
-        for j, c in enumerate(cols)
-    }
+    bounds = _compute_physical_bounds(X_raw, cols)
 
     def _eval_vec(vec_dict: Dict[str, float]) -> Tuple[float, float, float]:
         x_s = scaler.transform(np.array([[vec_dict[c] for c in cols]], dtype=float))

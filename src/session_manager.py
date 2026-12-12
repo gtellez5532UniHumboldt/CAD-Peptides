@@ -131,10 +131,12 @@ def _reconstruct_peptide_record(
     ]
     if not wheel_pts and canonical_seq:
         eff_monomer_dict = monomer_dict if monomer_dict is not None else load_monomer_dictionary()
+        raw_win = hel_raw.get("mu_h_window_size", 11)
+        win_size = 11 if raw_win is None else int(raw_win)
         recomputed = compute_helical_vector(
             canonical_seq,
             angle_step_deg=float(hel_raw.get("angle_step_deg", 100.0)),
-            window_size=int(hel_raw.get("mu_h_window_size", 11)) or 11,
+            window_size=win_size,
             locked_positions=locked_positions,
             chem_info=chem_info,
             non_natural_positions=nnaa_pos,
@@ -216,6 +218,19 @@ def _reconstruct_peptide_record(
         ad_status=str(func_raw.get("ad_status", "Not_Evaluated")),
         plm_model_id=str(func_raw.get("plm_model_id", "")),
         conservative_desirability=float(func_raw.get("conservative_desirability", 0.0)),
+        channel_predictions={str(k): float(v) for k, v in (func_raw.get("channel_predictions") or {}).items()},
+        estimated_mic_um=float(func_raw.get("estimated_mic_um", 15.0)),
+        epistemic_disagreement=float(func_raw.get("epistemic_disagreement", 0.0)),
+        chemistry_gap_flags=list(func_raw.get("chemistry_gap_flags") or []),
+        calibrated_by_family_id=str(func_raw.get("calibrated_by_family_id", "")),
+        family_calibration_deltas={
+            str(k): float(v) for k, v in (func_raw.get("family_calibration_deltas") or {}).items()
+        },
+        prediction_snapshot_pre_wetlab=(
+            dict(func_raw["prediction_snapshot_pre_wetlab"])
+            if isinstance(func_raw.get("prediction_snapshot_pre_wetlab"), dict)
+            else None
+        ),
     )
 
     dev_raw = raw.get("developability")

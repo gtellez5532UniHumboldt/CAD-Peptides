@@ -12,9 +12,8 @@ Discrepancias verificadas frente a ref/06 (documentadas sin modificar src/):
    manifiesto existe).
 3. `EndpointCalibrationState` con `n < 4` (`src/calibration/calibrator.py:363`) calcula
    `local_conformal_q_log10` sin recorte `[0.12, 1.20]`, a diferencia de `n >= 4` (línea 384).
-4. `_collect_campaign_matched_pairs` (`src/calibration/calibrator.py:641-644`) hace fallback al
-   DataFrame completo de `wetlab_assays` si `sub_df` está vacío y usa `startswith(cid)` sobre
-   `batch_id`, riesgo de contaminación cruzada si se invoca directamente con prefijos solapados.
+4. `[Resuelto P0] _collect_campaign_matched_pairs` (`src/calibration/calibrator.py`) ya aísla estrictamente
+   por `campaign_id` exacto (sin fallback al DataFrame completo ni `startswith(cid)`).
 """
 
 from __future__ import annotations
@@ -394,6 +393,31 @@ def test_family_calibrator_tobit_levels_loocv_gate_and_zero_pickle_security(tmp_
     st_rt = EndpointCalibrationState.from_serialized_dict(cal_l2.endpoint_models["amp_mic"].to_serialized_dict())
     assert st_rt.level2_active is True
     assert st_rt.delta_scaler is not None and st_rt.delta_ridge is not None
+
+    # 7. Aislamiento estricto por campaña (camp_1 no absorbe camp_10 ni campañas vacías)
+    from src.active_learning import WetLabAssayLog, WetLabAssayRecord
+    from src.calibration.calibrator import _collect_campaign_matched_pairs
+
+    other_log = WetLabAssayLog(db_path=tmp_path / "iso_log.duckdb")
+    other_log.log_records(
+        [
+            WetLabAssayRecord(
+                campaign_id="camp_10",
+                batch_id="camp_10_r1",
+                name="Pep10",
+                raw_sequence="GFLKAIKHVGKAVGKAALKAVKK",
+                canonical_sequence="GFLKAIKHVGKAVGKAALKAVKK",
+                assay_type="MIC",
+                target_name="E. coli",
+                reported_mic_um=4.0,
+            )
+        ]
+    )
+    c1_dir = tmp_path / "camp_1"
+    (c1_dir / "round_1").mkdir(parents=True)
+    pairs_iso, seed_iso = _collect_campaign_matched_pairs(c1_dir, other_log)
+    assert pairs_iso == []
+    assert seed_iso is None
 
 
 @pytest.mark.integration

@@ -456,15 +456,15 @@ def test_motor_b_ad_guarded_constraints_and_plots(monomer_dict: dict) -> None:
     g_guarded = _compute_g1_g2_constraints(rec_ood, FilterConfig(), ad_guarded=True)
     assert g_guarded[1] >= g_unguarded[1] + 0.50 + 2.4 - 1e-9
 
-    # Document `alphabet.py:513-518` edge case: acp_ci_low == 0.0 falls back to point acp_score
+    # Verify P0 fix: genuine conformal LCB == 0.0 uses 0.0 rather than falling back to optimistic point acp_score
     rec_edge = _make_record("LCB_Zero", "GFLKAIKHVGKAVGKAALKAVKK", monomer_dict)
     rec_edge.functional.prediction_source = "PLM_Conformal_90%"
     rec_edge.functional.acp_score = 2.7
     rec_edge.functional.acp_ci_low = 0.0
     pot_zero, _ = _compute_potency_and_safety_scores(rec_edge, FilterConfig(), ad_guarded=True)
-    rec_edge.functional.acp_ci_low = 0.01
-    pot_pos, _ = _compute_potency_and_safety_scores(rec_edge, FilterConfig(), ad_guarded=True)
-    assert pot_zero > pot_pos  # 0.0 falls back to acp_score=2.7 instead of using 0.0
+    rec_edge.functional.acp_ci_low = 2.0
+    pot_high, _ = _compute_potency_and_safety_scores(rec_edge, FilterConfig(), ad_guarded=True)
+    assert pot_zero < pot_high
 
     # Cross-module summary DF & all Panel 4 Plotly visualizations
     cross_df = build_cross_module_summary_df([seed], db_df=None)

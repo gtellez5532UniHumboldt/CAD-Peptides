@@ -283,9 +283,30 @@ def test_session_manager_v2_compact_roundtrip_atomic_save_and_fork(tmp_path: Pat
     assert len(r_rec.helical.wheel_points) == len(can_seq)
     assert r_rec.helical.mu_h == pytest.approx(rec.helical.mu_h, abs=1e-6)
 
-    # Discrepancia verificada: _reconstruct_peptide_record no restaura campos Fase 4 de FunctionalPrediction
-    assert r_rec.functional.calibrated_by_family_id == ""
-    assert r_rec.functional.channel_predictions == {}
+    # P0 fix: _reconstruct_peptide_record preserva campos Fase 4 de FunctionalPrediction
+    assert r_rec.functional.calibrated_by_family_id == "camp_audit"
+    assert r_rec.functional.channel_predictions == {"macrel_amp": 0.91}
+    assert r_rec.functional.estimated_mic_um == pytest.approx(4.25)
+
+    # P0 fix: mu_h_window_size == 0 (ventana global) no se sobreescribe con 11 al recargar
+    rec_global = PeptideRecord(
+        id="pep_win0",
+        name="GlobalWin",
+        raw_sequence="GFLKAIKHVGKAVGKAALKAVKK",
+        canonical_sequence="GFLKAIKHVGKAVGKAALKAVKK",
+        chem_info=parse_modified_sequence_string("GFLKAIKHVGKAVGKAALKAVKK", monomer_dict=monomers)[1],
+    )
+    enrich_peptide_record(rec_global, monomer_dict=monomers, filter_cfg=FilterConfig())
+    rec_global.helical.mu_h_window_size = 0
+    pl_win0 = serialize_session_state(
+        session_name="Win0",
+        peptide_pool=[rec_global],
+        filter_config=FilterConfig(),
+        active_generations={"Gen_0": True},
+        selected_peptide_ids=[],
+    )
+    restored_win0 = deserialize_session_state(pl_win0)["peptide_pool"][0]
+    assert restored_win0.helical.mu_h_window_size == 0
 
     # JSON corrupto o sin peptide_pool lanza ValueError
     bad_json = tmp_path / "broken.json"

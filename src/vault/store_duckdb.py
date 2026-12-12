@@ -457,9 +457,21 @@ class PeptideVaultDB:
                 WHEN reference_peptides.source_db LIKE 'WetLab%' THEN reference_peptides.target_organisms
                 ELSE excluded.target_organisms
             END,
-            reported_mic_um = COALESCE(excluded.reported_mic_um, reference_peptides.reported_mic_um),
-            reported_ic50_um = COALESCE(excluded.reported_ic50_um, reference_peptides.reported_ic50_um),
-            reported_hc50_um = COALESCE(excluded.reported_hc50_um, reference_peptides.reported_hc50_um),
+            reported_mic_um = CASE
+                WHEN reference_peptides.source_db LIKE 'WetLab%' AND excluded.source_db NOT LIKE 'WetLab%'
+                  THEN COALESCE(reference_peptides.reported_mic_um, excluded.reported_mic_um)
+                ELSE COALESCE(excluded.reported_mic_um, reference_peptides.reported_mic_um)
+            END,
+            reported_ic50_um = CASE
+                WHEN reference_peptides.source_db LIKE 'WetLab%' AND excluded.source_db NOT LIKE 'WetLab%'
+                  THEN COALESCE(reference_peptides.reported_ic50_um, excluded.reported_ic50_um)
+                ELSE COALESCE(excluded.reported_ic50_um, reference_peptides.reported_ic50_um)
+            END,
+            reported_hc50_um = CASE
+                WHEN reference_peptides.source_db LIKE 'WetLab%' AND excluded.source_db NOT LIKE 'WetLab%'
+                  THEN COALESCE(reference_peptides.reported_hc50_um, excluded.reported_hc50_um)
+                ELSE COALESCE(excluded.reported_hc50_um, reference_peptides.reported_hc50_um)
+            END,
             length = excluded.length,
             mw = excluded.mw,
             net_charge_ph7_4 = excluded.net_charge_ph7_4,

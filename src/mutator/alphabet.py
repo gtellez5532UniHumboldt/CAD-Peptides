@@ -510,12 +510,12 @@ def _compute_potency_and_safety_scores(
     f = rec.functional
     use_conf = ad_guarded and (f.prediction_source == "PLM_Conformal_90%")
 
-    acp_raw = f.acp_ci_low if (use_conf and f.acp_ci_low > 0.0) else f.acp_score
-    amp_raw = f.amp_ci_low if (use_conf and f.amp_ci_low > 0.0) else (f.amp_ensemble_prob or f.amp_probability)
-    hc50_raw = f.hc50_ci_low if (use_conf and f.hc50_ci_low > 0.0) else f.hc50_um
+    acp_raw = float(f.acp_ci_low) if use_conf else float(f.acp_score)
+    amp_raw = float(f.amp_ci_low) if use_conf else float(f.amp_ensemble_prob or f.amp_probability)
+    hc50_raw = float(f.hc50_ci_low) if use_conf else float(f.hc50_um)
     tox_raw = (
         min(2.0, float(f.tox_ci_high) + float(f.hemolysis_prob))
-        if (use_conf and f.tox_ci_high > 0.0)
+        if use_conf
         else float(f.tox_hemo_sum)
     )
 

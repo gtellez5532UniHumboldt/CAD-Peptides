@@ -171,27 +171,28 @@ def test_all_5_caps_and_15_monomers_parse_mod_inline_and_build_valid_rdkit_smile
         elif monomer_code == "Aib":
             assert cips == []
         elif monomer_code == "Hyp":
-            # Documented stereochemical note: current SMILES encodes (2S, 4S) cis-4-Hyp rather than (2S, 4R) trans-4-Hyp
-            assert cips == ["S", "S"]
+            # Trans-4-hydroxy-L-proline: (2S, 4R) in RDKit CIP
+            assert cips == ["S", "R"]
         else:
             assert cips == ["S"]
 
 
 def test_catalog_smiles_stereochemical_audit_discrepancies(monomer_dict: Dict[str, dict]) -> None:
     """
-    Documents verified stereochemical discrepancies in data/monomers/custom_monomers.json and src/ingest_panel0.py:
-    1. custom_monomers.json['non_natural_monomers']['dA']['smiles'] ('C[C@H](N)C(=O)O') has CIP (S) = L-Ala,
-       whereas build_peptide_smiles(..., {1: 'dA'}) correctly builds 'N[C@H](C)C(=O)O' with CIP (R) = D-Ala.
-    2. CANONICAL_AA_RESIDUE_SMILES['I'] ('N[C@@H]([C@H](C)CC)C(=O)') encodes (2S, 3R) L-allo-Isoleucine
-       rather than proteinogenic (2S, 3S) L-Isoleucine.
+    Verifies P0 stereochemical integrity in data/monomers/custom_monomers.json and src/ingest_panel0.py:
+    1. dA standalone SMILES and assembled peptide SMILES both have CIP (R) = D-Ala.
+    2. L-Ile has proteinogenic (2S, 3S) CIP stereochemistry and Hyp has trans-(2S, 4R).
     """
     da_catalog_smiles = monomer_dict["non_natural_monomers"]["dA"]["smiles"]
-    assert _cip_at_alpha(da_catalog_smiles) == ["S"]  # Discrepancy: L-Ala in JSON catalog string
+    assert _cip_at_alpha(da_catalog_smiles) == ["R"]
     da_assembled_smiles = build_peptide_smiles("A", non_natural_positions={1: "dA"}, monomer_dict=monomer_dict)
-    assert _cip_at_alpha(da_assembled_smiles) == ["R"]  # Assembled peptide SMILES is D-Ala
+    assert _cip_at_alpha(da_assembled_smiles) == ["R"]
 
     ile_smiles = build_peptide_smiles("I", monomer_dict=monomer_dict)
-    assert _cip_at_alpha(ile_smiles) == ["S", "R"]  # L-allo-Ile stereochemistry in CANONICAL_AA_RESIDUE_SMILES
+    assert _cip_at_alpha(ile_smiles) == ["S", "S"]
+
+    hyp_catalog_smiles = monomer_dict["non_natural_monomers"]["Hyp"]["smiles"]
+    assert _cip_at_alpha(hyp_catalog_smiles) == ["S", "R"]
 
 
 def test_load_monomer_dictionary_custom_and_missing_with_tmp_path(tmp_path: Path) -> None:
@@ -236,12 +237,12 @@ def test_multimodal_ingestion_fasta_mod_inline_biln_helm_and_smiles(monomer_dict
     assert info_m.exact_mw_atomic == pytest.approx(info_b.exact_mw_atomic, abs=1e-6)
     assert info_m.exact_mw_atomic == pytest.approx(info_h.exact_mw_atomic, abs=1e-6)
 
-    # Catalog-external D-enantiomer dX (e.g., [dI] preserves sidechain chirality while inverting alpha)
+    # Catalog-external D-enantiomer dX (e.g., [dI] preserves beta (3S) chirality while inverting alpha S->R)
     can_di, info_di = parse_modified_sequence_string("G[dI]K", monomer_dict=monomer_dict)
     assert can_di == "GIK"
     assert info_di.non_natural_positions == {2: "dI"}
     di_single = build_peptide_smiles("I", non_natural_positions={1: "dI"}, monomer_dict=monomer_dict)
-    assert _cip_at_alpha(di_single) == ["R", "R"]  # alpha inverted S->R, beta R preserved
+    assert _cip_at_alpha(di_single) == ["R", "S"]  # alpha inverted S->R, beta S preserved
 
     # Direct SMILES
     aspirin = "CC(=O)Oc1ccccc1C(=O)O"

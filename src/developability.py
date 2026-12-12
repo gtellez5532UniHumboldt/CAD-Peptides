@@ -364,11 +364,12 @@ def detect_conformational_warnings(
     elif seq.count("G") / n >= 0.22:
         warnings.append(f"Alta proporción de Gly ({seq.count('G')}/{n}): mayor flexibilidad entrópica en solución")
 
-    # D-aminoácidos aislados en hélice L-alfa
+    # D-aminoácidos aislados en hélice L-alfa (excluir Gly aquiral al evaluar todo-D)
     nnaas = non_natural_positions or {}
-    d_positions = sorted(pos for pos, mod in nnaas.items() if mod.startswith("d") and len(mod) == 2)
+    chiral_n = sum(1 for aa in seq if aa != "G")
+    d_positions = sorted(pos for pos, mod in nnaas.items() if str(mod).lower().startswith("d") and len(str(mod)) == 2)
     if d_positions:
-        if len(d_positions) == n:
+        if chiral_n > 0 and len(d_positions) >= chiral_n:
             warnings.append("Péptido todo-D: forma hélice alfa levógira especular (anfipaticidad preservada, resistente a proteasas)")
         elif len(d_positions) <= max(3, n // 3):
             warnings.append(

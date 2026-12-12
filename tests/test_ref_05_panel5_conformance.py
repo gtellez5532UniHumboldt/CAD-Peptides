@@ -383,3 +383,14 @@ def test_optuna_bo_minimum_sample_boundaries_and_wetlab_surrogate(monomer_dict: 
         assert 10.0 <= sug.predicted_hc50_um <= 420.0
         assert 0.0 <= sug.ad_support_score <= 1.0
         assert set(sug.target_descriptors.keys()) == set(BAYESIAN_TARGET_FEATURES)
+        assert 0.0 <= float(sug.target_descriptors["hydrophobic_ratio"]) <= 1.0
+        assert 0.0 <= float(sug.target_descriptors["mu_h"]) <= 1.6
+
+    # Physical domain clamping even when all rows share hydrophobic_ratio > 0.5
+    high_hr_df = full_df.copy()
+    high_hr_df["hydrophobic_ratio"] = 0.85
+    res_clamped = suggest_bayesian_descriptor_targets(
+        high_hr_df, targeting_mode="MIXED_DUAL", n_trials=20, n_suggestions=3, random_seed=42
+    )
+    for sug in res_clamped["suggestions"]:
+        assert 0.0 <= float(sug.target_descriptors["hydrophobic_ratio"]) <= 1.0

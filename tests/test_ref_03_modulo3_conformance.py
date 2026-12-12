@@ -233,16 +233,14 @@ def test_vault_wetlab_conflict_protection_and_quantitative_coalesce_discrepancy(
         ]
     )
 
-    # Discrepancy audit (src/vault/store_duckdb.py:436-462):
-    # Metadata (db_id, name, source_db, activity_category, target_organisms) ARE protected for WetLab*,
-    # but quantitative columns use COALESCE(excluded.reported_*, reference_peptides.reported_*),
-    # so a non-null public HC50 overwrites WetLab HC50 when enrich_existing=True or force_recalculate=True!
+    # P0 fix verified (src/vault/store_duckdb.py:460-472):
+    # WetLab* entries retain both metadata and quantitative MIC/IC50/HC50 values against public DB updates.
     vault.ingest_raw_records(
         [
             {
                 "db_id": "PUB_99", "name": "PublicOverwrite", "sequence": "GFLKAIKHVGKAVGKAALKAVKK",
                 "source_db": "DBAASP", "activity_category": "Hemolytic/Toxic",
-                "target_organisms": "RBC", "reported_hc50_um": 42.0,
+                "target_organisms": "RBC", "reported_mic_um": 9.9, "reported_hc50_um": 42.0,
             }
         ],
         enrich_existing=True,
@@ -254,7 +252,7 @@ def test_vault_wetlab_conflict_protection_and_quantitative_coalesce_discrepancy(
     assert row["activity_category"] == "Dual AMP+ACP"
     assert row["target_organisms"] == "MCF-7"
     assert float(row["reported_mic_um"]) == pytest.approx(3.0)
-    assert float(row["reported_hc50_um"]) == pytest.approx(42.0)  # Documented overwrite quirk
+    assert float(row["reported_hc50_um"]) == pytest.approx(185.0)
 
 
 @pytest.mark.unit

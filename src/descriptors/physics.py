@@ -196,8 +196,10 @@ def estimate_helix_propensity(
 
     scores = [HELIX_PROPENSITY_SCALE.get(aa, 1.0) for aa in sequence]
     n_aib = sum(1 for mod in nnaas.values() if mod == "Aib")
-    d_count = sum(1 for mod in nnaas.values() if mod.startswith("d") and len(mod) == 2)
-    d_disruption = min(35.0, d_count * 10.5) if 0 < d_count < len(sequence) else 0.0
+    chiral_n = sum(1 for aa in sequence if aa != "G")
+    d_count = sum(1 for mod in nnaas.values() if str(mod).lower().startswith("d") and len(str(mod)) == 2)
+    is_all_d = chiral_n > 0 and d_count >= chiral_n
+    d_disruption = min(35.0, d_count * 10.5) if (d_count > 0 and not is_all_d) else 0.0
 
     mean_prop = float(np.mean(scores))
     internal_pro = sequence[2:-2].count("P") if len(sequence) > 4 else 0

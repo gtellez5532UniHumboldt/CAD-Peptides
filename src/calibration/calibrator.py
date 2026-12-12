@@ -639,11 +639,21 @@ def _collect_campaign_matched_pairs(
 
     cid = Path(campaign_dir).name
     if "campaign_id" in df_log.columns:
-        sub_df = df_log[(df_log["campaign_id"].fillna("") == cid) | (df_log["batch_id"].fillna("").str.startswith(cid))]
-        if sub_df.empty:
-            sub_df = df_log
+        camp_col = df_log["campaign_id"].fillna("").astype(str).str.strip()
+        if "batch_id" in df_log.columns:
+            batch_col = df_log["batch_id"].fillna("").astype(str).str.strip()
+            batch_exact = (batch_col == cid) | batch_col.str.startswith(f"{cid}_")
+            mask = (camp_col == cid) | ((camp_col == "") & batch_exact)
+        else:
+            mask = camp_col == cid
+        sub_df = df_log[mask]
+    elif "batch_id" in df_log.columns:
+        batch_col = df_log["batch_id"].fillna("").astype(str).str.strip()
+        sub_df = df_log[(batch_col == cid) | batch_col.str.startswith(f"{cid}_")]
     else:
-        sub_df = df_log
+        return [], None
+    if sub_df.empty:
+        return [], None
 
     all_recs: List[WetLabAssayRecord] = []
     for _, row in sub_df.iterrows():

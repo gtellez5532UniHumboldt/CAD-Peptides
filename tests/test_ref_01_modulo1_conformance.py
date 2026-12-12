@@ -329,10 +329,11 @@ def test_conformational_warnings_proline_gg_and_all_d_mirror_probe(
     assert rec_d.developability.proteolysis_protection_pct == pytest.approx(100.0, abs=0.1)
     assert any("todo-D" in w for w in rec_d.developability.conformational_warnings)
 
-    # Probe edge case: all-D peptide containing achiral Gly ('G') has len(d_positions) < n,
-    # so detect_conformational_warnings classifies it as mixed L/D rather than todo-D.
+    # All-D peptide containing achiral Gly ('G') is recognized as todo-D mirror helix (no diastereomer penalty)
     rec_dg = parse_batch_input("AllDG: [dK][dL][dA]G[dK][dL][dA][dK][dL][dA]", monomer_dict=monomer_dict)[0]
-    assert not any("todo-D" in w for w in rec_dg.developability.conformational_warnings)
+    rec_lg = parse_batch_input("AllLG: KLAGKLAKLA", monomer_dict=monomer_dict)[0]
+    assert any("todo-D" in w for w in rec_dg.developability.conformational_warnings)
+    assert rec_dg.helical.helix_propensity_pct == pytest.approx(rec_lg.helical.helix_propensity_pct, abs=1e-6)
 
 
 def test_plots_3d_idw_fallback_and_clustering_boundaries(monomer_dict: Dict[str, dict]) -> None:

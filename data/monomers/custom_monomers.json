@@ -155,7 +155,7 @@
       "charge_ph7_4": 0.0,
       "pka_sidechain": null,
       "eisenberg_hydrophobicity": -0.35,
-      "smiles": "O=C(O)[C@@H]1C[C@H](O)CN1",
+      "smiles": "O=C(O)[C@@H]1C[C@@H](O)CN1",
       "category": "polar_neutral",
       "description": "Prolina hidroxilada."
     },
@@ -219,7 +219,7 @@
       "charge_ph7_4": 0.0,
       "pka_sidechain": null,
       "eisenberg_hydrophobicity": 0.62,
-      "smiles": "C[C@H](N)C(=O)O",
+      "smiles": "C[C@@H](N)C(=O)O",
       "category": "hydrophobic",
       "is_d_enantiomer": true,
       "description": "Enantiómero D de Alanina."
