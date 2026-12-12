@@ -210,10 +210,27 @@ def compute_entry_m1_descriptors(
     modification_signature: Optional[str] = None,
 ) -> DatabasePeptideEntry:
     """Calcula los descriptores fisicoquímicos y helicoidales del Módulo 1 para una entrada DB."""
+    from src.ingest_panel0 import load_monomer_dictionary, parse_modification_signature
+    from src.models import ChemicalModInfo
+
     clean_seq, inferred_sig = _extract_sequence_and_mod_signature(sequence)
     mod_sig = modification_signature or inferred_sig
-    desc = compute_descriptors(clean_seq)
-    hel = compute_helical_vector(clean_seq)
+    n_mod, c_mod, nnaas = parse_modification_signature(mod_sig)
+    m_dict = load_monomer_dictionary()
+    chem = ChemicalModInfo(n_term_mod=n_mod, c_term_mod=c_mod, non_natural_positions=nnaas)
+    desc = compute_descriptors(
+        clean_seq,
+        n_term_mod=n_mod,
+        c_term_mod=c_mod,
+        non_natural_positions=nnaas,
+        monomer_dict=m_dict,
+    )
+    hel = compute_helical_vector(
+        clean_seq,
+        chem_info=chem,
+        non_natural_positions=nnaas,
+        monomer_dict=m_dict,
+    )
     norm_cat = normalize_activity_category(activity_category)
 
     return DatabasePeptideEntry(

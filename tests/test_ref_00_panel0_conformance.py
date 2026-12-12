@@ -366,13 +366,13 @@ def test_sliding_window_truncation_modes_remapping_and_cap_helix_discrepancy(
     assert sliding_window_truncation(short_rec, mechanism_mode="transmembrane_pore", monomer_dict=monomer_dict) == []
     assert sliding_window_truncation(short_rec, mechanism_mode="carpet_surface", monomer_dict=monomer_dict) == []
 
-    # Documented discrepancy: sliding_window_truncation omits chem_info when calling compute_helical_vector(),
-    # so Ac- / -NH2 capping bonuses (+4.5 / +5.5) are absent from TruncationCandidate.helix_propensity_pct.
+    # P1 fix: sliding_window_truncation passes chem_info to compute_helical_vector(),
+    # so Ac- / -NH2 capping bonuses (+4.5 / +5.5) are preserved on terminal TruncationCandidate.
     c1_cap = parse_batch_input("C1Cap: Ac-GFLKAIKHVGKAVGKAALKAVKK-NH2", monomer_dict=monomer_dict)[0]
     c1_trunc = sliding_window_truncation(c1_cap, mechanism_mode="transmembrane_pore", monomer_dict=monomer_dict)
     full_win = [c for c in c1_trunc if c.length == 23][0]
     assert full_win.raw_subsequence == "Ac-GFLKAIKHVGKAVGKAALKAVKK-NH2"
-    assert c1_cap.helical.helix_propensity_pct - full_win.helix_propensity_pct == pytest.approx(10.0, abs=0.15)
+    assert full_win.helix_propensity_pct == pytest.approx(c1_cap.helical.helix_propensity_pct, abs=0.15)
 
 
 def test_helix_propensity_heuristic_and_seed_diversification(monomer_dict: Dict[str, dict]) -> None:
@@ -427,11 +427,16 @@ def test_helix_propensity_heuristic_and_seed_diversification(monomer_dict: Dict[
     assert generate_seed_library(base, locked_positions=all_locked, monomer_dict=monomer_dict) == []
 
 
-def test_boundary_unknown_tokens_cyclic_disulfide_and_controls(monomer_dict: Dict[str, dict]) -> None:
-    # Unknown [XYZ] silently ignored inside sequence; alone yields empty and batch error
-    seq_unk, info_unk = parse_modified_sequence_string("G[XYZ]K", monomer_dict=monomer_dict)
+def test_boundary_unknown_tokens_cyclic_disulfide_and_controls(
+    monomer_dict: Dict[str, dict],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Unknown [XYZ] is omitted from canonical sequence and emits a warning log
+    with caplog.at_level("WARNING"):
+        seq_unk, info_unk = parse_modified_sequence_string("G[XYZ]K", monomer_dict=monomer_dict)
     assert seq_unk == "GK"
     assert info_unk.non_natural_positions == {}
+    assert any("Token no reconocido" in rec.message for rec in caplog.records)
 
     errs: List[str] = []
     recs_bad = parse_batch_input("BadPep: [XYZ]", errors_out=errs, monomer_dict=monomer_dict)

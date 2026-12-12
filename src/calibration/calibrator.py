@@ -754,7 +754,7 @@ def ingest_campaign_wetlab_results(
     seed_seq_str = str(seed_row.get("canonical_sequence") or "")
     if existing_cal_path is not None:
         try:
-            calibrator = FamilyCalibrator.load(existing_cal_path)
+            calibrator = FamilyCalibrator.load(existing_cal_path, require_manifest=True)
         except ArtifactIntegrityError:
             raise
         except (OSError, ValueError, TypeError, KeyError) as exc:

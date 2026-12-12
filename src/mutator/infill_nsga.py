@@ -397,8 +397,6 @@ def _finalize_infill_pareto_result(
     )
 
     pareto_candidates = [c for c in all_candidates if c.pareto_rank == 1]
-    if len(pareto_candidates) < 5:
-        pareto_candidates = all_candidates[:12]
 
     knee_candidates = [c for c in all_candidates if c.record.raw_sequence in knee_set]
     final_hv = (

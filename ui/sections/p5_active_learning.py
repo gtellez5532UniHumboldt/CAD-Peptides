@@ -65,7 +65,11 @@ def _render_p5_al_prioritization(ctx: ActivePageContext) -> None:
     )
     if st.button("🧪 Priorizar Lote de Síntesis (MaxMin Diverso)", type="primary", key="btn_run_p5_al"):
         ctx.state.p5_al_candidates = rank_candidates_active_learning(
-            records=ctx.filtered_pool, batch_size=int(al_batch_k), strategy=al_strategy, targeting_mode=ctx.filter_config.targeting_mode
+            records=ctx.filtered_pool,
+            batch_size=int(al_batch_k),
+            strategy=al_strategy,
+            targeting_mode=ctx.filter_config.targeting_mode,
+            engine=get_cached_plm_engine(),
         )
         ctx.state.p5_al_sig = al_pool_sig
 

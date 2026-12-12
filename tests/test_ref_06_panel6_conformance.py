@@ -6,10 +6,8 @@ Autopilot DBTL y Calibración Experimental por Familia
 Discrepancias verificadas frente a ref/06 (documentadas sin modificar src/):
 1. `prediction_snapshot.json` (`src/autopilot/campaign_io.py:23-82`) exporta 58 campos por fila,
    mientras `ref/06` §3 (línea 231) indica 52 campos.
-2. `FamilyCalibrator.load` (`src/calibration/calibrator.py:611`) usa `require_manifest=False` por defecto
-   y `runner.py:56` / `calibrator.py:747` la invocan sin `require_manifest=True`, por lo que
-   borrar `.sha256.json` permite carga en modo legado (sólo falla ante hash discrepante si el
-   manifiesto existe).
+2. `[Resuelto P1]` Production campaign flows (`src/autopilot/runner.py`, `src/calibration/calibrator.py`,
+   `ui/sections/p6_autopilot_run.py`) now enforce `require_manifest=True` when loading `FamilyCalibrator`.
 3. `EndpointCalibrationState` con `n < 4` (`src/calibration/calibrator.py:363`) calcula
    `local_conformal_q_log10` sin recorte `[0.12, 1.20]`, a diferencia de `n >= 4` (línea 384).
 4. `[Resuelto P0] _collect_campaign_matched_pairs` (`src/calibration/calibrator.py`) ya aísla estrictamente
@@ -388,6 +386,14 @@ def test_family_calibrator_tobit_levels_loocv_gate_and_zero_pickle_security(tmp_
     cal_path.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(ArtifactIntegrityError):
         FamilyCalibrator.load(cal_path, require_manifest=True)
+
+    # Borrar .sha256.json -> runner._load_campaign_calibrator rechaza carga sin manifiesto (require_manifest=True)
+    from src.autopilot.runner import _load_campaign_calibrator
+
+    manifest_path_for(cal_path).unlink()
+    runner_warns: List[str] = []
+    assert _load_campaign_calibrator(AutopilotConfig(seed_raw_sequence="GFLK", family_calibrator_path=str(cal_path)), "camp_l2", runner_warns) is None
+    assert any("Error de integridad" in w for w in runner_warns)
 
     # También funciona para EndpointCalibrationState directo
     st_rt = EndpointCalibrationState.from_serialized_dict(cal_l2.endpoint_models["amp_mic"].to_serialized_dict())

@@ -53,7 +53,7 @@ def _load_campaign_calibrator(
     if cal_path is None or not Path(cal_path).exists():
         return None
     try:
-        return FamilyCalibrator.load(Path(cal_path))
+        return FamilyCalibrator.load(Path(cal_path), require_manifest=True)
     except ArtifactIntegrityError as exc:
         warnings.append(f"Error de integridad al verificar FamilyCalibrator ({exc}); omitiendo calibrador.")
     except (OSError, ValueError, TypeError, KeyError) as exc:

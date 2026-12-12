@@ -62,14 +62,14 @@ def _render_p6_campaign_and_seed(
         cal_file = resolve_campaign_calibrator_path(Path(selected_existing_camp["campaign_dir"]))
         if cal_file is not None:
             try:
-                cal_preview = FamilyCalibrator.load(cal_file)
+                cal_preview = FamilyCalibrator.load(cal_file, require_manifest=True)
                 c_sum = cal_preview.get_summary_dict()
                 ep_msgs = [f"**{ep}**: {st_d.get('status_message', '')}" for ep, st_d in c_sum.get("endpoints", {}).items()]
                 st.success(
                     f"Calibrador de familia activo para `{default_campaign_id}` (Rondas ajustadas: "
                     f"{c_sum.get('fitted_rounds', [])}).\n\n" + " | ".join(ep_msgs)
                 )
-            except (OSError, ValueError, TypeError, KeyError) as exc:
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
                 st.warning(f"No se pudo previsualizar calibrador previo: {exc}")
 
     seed_src_col1, seed_src_col2 = st.columns([1.0, 1.5])

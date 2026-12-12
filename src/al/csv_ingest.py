@@ -204,7 +204,17 @@ def _build_wide_record(meta: Dict[str, Any], row_norm: Dict[str, str], warnings:
             f"Fila {meta['idx']} ('{meta['raw_seq'][:12]}...'): sin valores numéricos de MIC, IC50, CC50 ni HC50; importada solo con categoría."
         )
 
-    primary_op = next((o for v, o in ((mic_val, mic_op), (ic50_val, ic_op), (hc50_val, hc_op), (cc50_val, cc_op)) if v is not None), "=")
+    ep_ops: Dict[str, str] = {}
+    for ep_name, ep_val, ep_op in (
+        ("mic", mic_val, mic_op),
+        ("ic50", ic50_val, ic_op),
+        ("cc50", cc50_val, cc_op),
+        ("hc50", hc50_val, hc_op),
+    ):
+        if ep_val is not None:
+            ep_ops[ep_name] = ep_op
+    censored_op = next((o for o in ep_ops.values() if o != "="), None)
+    primary_op = censored_op or next(iter(ep_ops.values()), "=")
     return WetLabAssayRecord(
         batch_id=meta["batch_id"],
         name=meta["name"],
@@ -226,6 +236,7 @@ def _build_wide_record(meta: Dict[str, Any], row_norm: Dict[str, str], warnings:
         campaign_id=meta["campaign_id"],
         round_num=meta["round_num"],
         seed_id=meta["seed_id"],
+        endpoint_operators=ep_ops,
     )
 
 

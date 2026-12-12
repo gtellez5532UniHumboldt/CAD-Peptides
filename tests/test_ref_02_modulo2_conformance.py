@@ -197,10 +197,9 @@ def test_cavaco_stabilization_multipliers_and_case_sensitivity_quirk() -> None:
     bool_d = compute_cavaco_half_life_detailed(seq, pi_value=11.58, has_d_amino_acids=True)
     assert bool_d["t_half_modified_min"] == pytest.approx(base * 1.35, rel=1e-9)
 
-    # Discrepancy probe: connectors.py:218 checks str(mod).startswith("d") (case-sensitive),
-    # whereas fusion.py:143 checks str(mod).lower().startswith("d").
+    # P1 fix: connectors.py uses case-insensitive str(mod).lower().startswith("d"), matching fusion.py
     upper_d = compute_cavaco_half_life_detailed(seq, pi_value=11.58, non_natural_positions={4: "DK"})
-    assert upper_d["t_half_modified_min"] == pytest.approx(base, rel=1e-9)
+    assert upper_d["t_half_modified_min"] > base
     assert "Orn" in PROTEASE_BLOCKING_NNAAS
 
 
@@ -493,14 +492,12 @@ def test_anti_reward_hacking_penalizes_degenerate_homopolymers(homopolymer: str)
     )
     assert pen == 0.60
 
-    # Scientific quirk documented: Trp ('W') is not in HYDROPHOBIC_RESIDUES (A,C,F,I,L,M,V),
-    # so poly-W yields hydrophobic_ratio == 0.0 and HemoPI2 QSAR yields hc50_um > 120.0 uM.
+    # P1 fix: Trps in excess penalize HemoPI2 HC50 so degenerate W*20 does not yield safe HC50 > 120 uM
     if homopolymer.startswith("W"):
-        assert rec.descriptors.hydrophobic_ratio == 0.0
         _, hc50_w, _ = HemoPI2Connector.predict(
             homopolymer, rec.descriptors, rec.helical, anti_reward_hack_penalty=pen
         )
-        assert hc50_w > 120.0
+        assert hc50_w < 120.0
 
 
 @pytest.mark.unit
@@ -541,4 +538,16 @@ def test_connector_metadata_web_only_honesty_and_count_discrepancy(
     )
     assert func.is_heuristic_fallback is True
     assert len(func.chemistry_gap_flags) >= 3
+    # P1 fix: mtl_tox satisfies has_pub_tox for Published_Local_Models_Batch promotion
+    from src.functional_mod2 import fuse_functional_predictions
+
+    rec_mtl = _build_enriched_record("GFLKAIKHVGKAVGKAALKAVKK", name="MTL_Tox")
+    rec_mtl.functional.channel_predictions = {
+        "mtl_acp": 0.90,
+        "mtl_tox": 0.10,
+        "macrel_amp": 0.88,
+        "hemopi2_hc50": 180.0,
+    }
+    fuse_functional_predictions(rec_mtl)
+    assert rec_mtl.functional.prediction_source == "Published_Local_Models_Batch"
     assert build_peptide_smiles("GFLKK", monomer_dict=load_monomer_dictionary()) != ""

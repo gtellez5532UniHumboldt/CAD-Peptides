@@ -79,6 +79,7 @@ class WetLabAssayRecord:
     campaign_id: str = ""
     round_num: int = 0
     seed_id: str = ""
+    endpoint_operators: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

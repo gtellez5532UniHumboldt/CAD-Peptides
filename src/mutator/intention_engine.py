@@ -6,6 +6,7 @@ y guía posicional de conservación no bloqueante.
 from __future__ import annotations
 
 import itertools
+import logging
 import random
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -26,6 +27,8 @@ from src.mutator.alphabet import (
     _build_mutant_record,
     compute_mutations_list,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def build_cross_module_summary_df(
@@ -321,6 +324,11 @@ def _collect_intention_substitutions(
             pos_substitutions[pt.index] = subs
 
     if not pos_substitutions and intention_mode in ("increase_cationicity_polar", "maximize_amphipathicity_muh"):
+        logger.warning(
+            "Motor A amplió el límite polar a <= 105° para %s por ausencia de posiciones editables en <= %.1f°",
+            seed_record.name,
+            polar_angle_limit_deg,
+        )
         for pt in seed_record.helical.wheel_points:
             if pt.index not in locked_set and pt.delta_phi_polar_deg <= 105.0:
                 subs = [(aa, 1.5) for aa in cat_choices if aa != pt.canonical_aa]
@@ -526,6 +534,32 @@ def _sort_candidates_by_intention(evaluated_candidates: List[MutantCandidate], i
         )
 
 
+def _select_stratified_top(
+    evaluated_candidates: List[MutantCandidate],
+    max_candidates: int,
+) -> List[MutantCandidate]:
+    """Preserva el mejor candidato por estrato Hamming antes de completar por ranking global."""
+    if len(evaluated_candidates) <= max_candidates:
+        return evaluated_candidates
+    selected_idx: List[int] = []
+    seen_strata: set[int] = set()
+    for idx, cand in enumerate(evaluated_candidates):
+        if cand.hamming_distance not in seen_strata:
+            seen_strata.add(cand.hamming_distance)
+            selected_idx.append(idx)
+        if len(selected_idx) >= max_candidates:
+            break
+    chosen = set(selected_idx)
+    for idx in range(len(evaluated_candidates)):
+        if len(selected_idx) >= max_candidates:
+            break
+        if idx not in chosen:
+            selected_idx.append(idx)
+            chosen.add(idx)
+    selected_idx.sort()
+    return [evaluated_candidates[idx] for idx in selected_idx]
+
+
 def run_physicochemical_intention_mutator(
     seed_record: PeptideRecord,
     intention_mode: str = "increase_cationicity_polar",
@@ -669,4 +703,4 @@ def run_physicochemical_intention_mutator(
         )
 
     _sort_candidates_by_intention(evaluated_candidates, intention_mode)
-    return evaluated_candidates[:max_candidates]
+    return _select_stratified_top(evaluated_candidates, max_candidates)

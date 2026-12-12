@@ -215,7 +215,7 @@ def compute_cavaco_half_life_detailed(
 
     nnaas = non_natural_positions or {}
     if nnaas:
-        d_count = sum(1 for mod in nnaas.values() if str(mod).startswith("d") and len(str(mod)) == 2)
+        d_count = sum(1 for mod in nnaas.values() if str(mod).lower().startswith("d") and len(str(mod)) == 2)
         nnaa_prot_count = sum(1 for mod in nnaas.values() if str(mod) in PROTEASE_BLOCKING_NNAAS)
         if d_count > 0:
             stab_factor *= 1.0 + 2.5 * min(1.0, d_count / length) + 0.10 * min(d_count, 3) / 3.0
@@ -593,19 +593,23 @@ class HemoPI2Connector:
 
         hr_delta = descriptors.hydrophobic_ratio - 0.36
         ai_delta = max(0.0, descriptors.aliphatic_index - 80.0)
+        w_frac = seq.count("W") / max(1, len(seq))
+        trp_excess_pen = max(0.0, w_frac - 0.15) * 420.0
         mismatch_penalty = max(0, descriptors.length - 23) * 20.0
         boman_bonus = min(55.0, max(0.0, descriptors.boman_index - 0.10) * 65.0)
         hyper_boman_pen = max(0.0, descriptors.boman_index - 2.5) * 32.0
         polycat_pen = max(0.0, descriptors.charge_density - 0.42) * 320.0 + anti_reward_hack_penalty * 240.0
 
         nnaas = non_natural_positions or {}
-        d_count = sum(1 for mod in nnaas.values() if str(mod).startswith("d") and len(str(mod)) == 2)
-        diastereomer_hc50_bonus = 28.0 * min(d_count, 3) if 0 < d_count < len(seq) else 0.0
+        chiral_n = sum(1 for aa in seq if aa != "G")
+        d_count = sum(1 for mod in nnaas.values() if str(mod).lower().startswith("d") and len(str(mod)) == 2)
+        diastereomer_hc50_bonus = 28.0 * min(d_count, 3) if (0 < d_count < chiral_n) else 0.0
 
         hc50_est = (
             292.0
             - (720.0 * max(-0.08, hr_delta))
             - (1.35 * ai_delta)
+            - trp_excess_pen
             + boman_bonus
             + diastereomer_hc50_bonus
             - mismatch_penalty

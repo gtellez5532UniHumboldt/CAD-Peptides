@@ -175,7 +175,7 @@ def test_motor_a_polar_hemisphere_cationicity_and_stratified_sampling(monomer_di
     ks = {c.hamming_distance for c in cands}
     assert {1, 2, 3, 4}.issubset(ks), f"Expected stratified k=1..4 coverage, got {ks}"
 
-    # Document truncation bias: with default max_candidates=15, sorting by delta_charge crowds out k=1..2
+    # P1 fix: stratified top selection reserves at least k=1 parsimonious candidate inside max_candidates=15
     cands_top15 = run_physicochemical_intention_mutator(
         seed_record=seed,
         intention_mode="increase_cationicity_polar",
@@ -186,7 +186,7 @@ def test_motor_a_polar_hemisphere_cationicity_and_stratified_sampling(monomer_di
         monomer_dict=monomer_dict,
     )
     assert len(cands_top15) == 15
-    assert min(c.hamming_distance for c in cands_top15) >= 3
+    assert {c.hamming_distance for c in cands_top15} >= {1, 2, 3, 4}
 
     base_mu_h = seed.helical.mu_h
     for cand in cands:
@@ -357,6 +357,8 @@ def test_motor_b_algorithms_alphabet_knee_map_elites_and_hv(monomer_dict: dict) 
         all_cands: List[MutantCandidate] = res["all_candidates"]
         assert len(all_cands) >= 5
         assert all(1 <= c.hamming_distance <= 4 for c in all_cands)
+        # P1 fix: pareto_candidates strictly contains only non-dominated Rank-1 solutions
+        assert all(c.pareto_rank == 1 for c in res["pareto_candidates"])
 
         # Convergence history & normalized hypervolume bounds
         hist = res["convergence_history"]

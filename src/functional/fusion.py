@@ -478,7 +478,7 @@ def fuse_functional_predictions(
         f.family_calibration_deltas = dict(family_calibrator.apply_to_record(record, targeting_mode=mode))
         f.calibrated_by_family_id = str(getattr(family_calibrator, "campaign_id", "family_cal"))
 
-    has_pub_tox = ("toxinpred3_tox" in ch) or ("pyampa_tox" in ch)
+    has_pub_tox = ("toxinpred3_tox" in ch) or ("pyampa_tox" in ch) or ("mtl_tox" in ch)
     has_pub_hemo = ("hemopi2_hc50" in ch) or ("hemopi2_hemo" in ch)
     has_plm = bool(f.plm_model_id) and ("plm_acp" in ch or "plm_amp" in ch)
     if (bool(pub_amp_vals) and has_pub_tox and has_pub_hemo) and (mode == "AMP_FOCUSED" or bool(pub_acp_vals)):

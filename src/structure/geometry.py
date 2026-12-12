@@ -124,16 +124,29 @@ def _format_pdb_atom(
 
 
 def _apply_proline_kink(pt: np.ndarray, kink_angle: float, kink_origin: np.ndarray) -> np.ndarray:
-    """Aplica rotación acumulativa en el plano XZ para modelar quiebres de Prolina."""
+    """Aplica rotación puntual en el plano XZ alrededor de `kink_origin`."""
     if abs(kink_angle) < 1e-6:
         return pt
-    rel = pt - kink_origin
+    return kink_origin + (_xz_rotation_matrix(kink_angle) @ (pt - kink_origin))
+
+
+def _xz_rotation_matrix(kink_angle: float) -> np.ndarray:
+    """Matriz de rotación en el plano XZ para encadenar quiebres de Prolina."""
     c_k, s_k = math.cos(kink_angle), math.sin(kink_angle)
-    rot = np.array(
-        [rel[0] * c_k + rel[2] * s_k, rel[1], -rel[0] * s_k + rel[2] * c_k],
+    return np.array(
+        [[c_k, 0.0, s_k], [0.0, 1.0, 0.0], [-s_k, 0.0, c_k]],
         dtype=float,
     )
-    return kink_origin + rot
+
+
+def _transform_local_point(
+    pt_local: np.ndarray,
+    rot_mat: np.ndarray,
+    origin_local: np.ndarray,
+    origin_world: np.ndarray,
+) -> np.ndarray:
+    """Aplica la rotación rígida acumulada manteniendo continuidad de enlace ante múltiples Prolinas."""
+    return origin_world + (rot_mat @ (pt_local - origin_local))
 
 
 def build_idealized_alpha_helix_pdb(
@@ -155,8 +168,10 @@ def build_idealized_alpha_helix_pdb(
     r_ca = 2.30
     rise = 1.50
     twist_rad = math.radians(100.0)
-    kink_angle = 0.0
-    kink_origin = np.zeros(3, dtype=float)
+    rot_step = _xz_rotation_matrix(math.radians(22.0))
+    rot_mat = np.eye(3, dtype=float)
+    origin_local = np.zeros(3, dtype=float)
+    origin_world = np.zeros(3, dtype=float)
     serial = 1
 
     for i, aa in enumerate(seq):
@@ -166,20 +181,23 @@ def build_idealized_alpha_helix_pdb(
         ca_local = np.array([r_ca * math.cos(theta), r_ca * math.sin(theta), i * rise], dtype=float)
 
         if aa == "P" and 2 < res_seq < len(seq):
-            kink_angle += math.radians(22.0)
-            kink_origin = ca_local.copy()
+            pivot_world = _transform_local_point(ca_local, rot_mat, origin_local, origin_world)
+            origin_local = ca_local.copy()
+            origin_world = pivot_world
+            rot_mat = rot_mat @ rot_step
 
-        ca = _apply_proline_kink(ca_local, kink_angle, kink_origin)
+        ca = _transform_local_point(ca_local, rot_mat, origin_local, origin_world)
         radial = np.array([math.cos(theta), math.sin(theta), 0.0], dtype=float)
         tangent = np.array([-math.sin(theta), math.cos(theta), 0.45], dtype=float)
         tangent /= float(np.linalg.norm(tangent))
 
-        n_pt = _apply_proline_kink(ca_local - 1.25 * tangent - 0.35 * radial, kink_angle, kink_origin)
-        c_pt = _apply_proline_kink(ca_local + 1.25 * tangent - 0.30 * radial, kink_angle, kink_origin)
-        o_pt = _apply_proline_kink(
+        n_pt = _transform_local_point(ca_local - 1.25 * tangent - 0.35 * radial, rot_mat, origin_local, origin_world)
+        c_pt = _transform_local_point(ca_local + 1.25 * tangent - 0.30 * radial, rot_mat, origin_local, origin_world)
+        o_pt = _transform_local_point(
             ca_local + 1.55 * tangent + 0.55 * np.array([0.0, 0.0, 1.0]) + 0.45 * radial,
-            kink_angle,
-            kink_origin,
+            rot_mat,
+            origin_local,
+            origin_world,
         )
 
         for aname, pt, elem in (("N", n_pt, "N"), ("CA", ca, "C"), ("C", c_pt, "C"), ("O", o_pt, "O")):
@@ -188,12 +206,13 @@ def build_idealized_alpha_helix_pdb(
 
         if aa != "G":
             cb_dist = _SIDECHAIN_RADIAL_OFFSET_A.get(aa, 1.54)
-            is_d_aa = str(nnaas.get(res_seq, "")).startswith("d") and len(str(nnaas.get(res_seq, ""))) == 2
+            is_d_aa = str(nnaas.get(res_seq, "")).lower().startswith("d") and len(str(nnaas.get(res_seq, ""))) == 2
             z_bias = -0.35 if is_d_aa else 0.15
-            cb = _apply_proline_kink(
+            cb = _transform_local_point(
                 ca_local + cb_dist * radial + np.array([0.0, 0.0, z_bias], dtype=float),
-                kink_angle,
-                kink_origin,
+                rot_mat,
+                origin_local,
+                origin_world,
             )
             lines.append(_format_pdb_atom(serial, "CB", res_name, "A", res_seq, cb[0], cb[1], cb[2], 0.0, "C"))
             serial += 1

@@ -51,8 +51,8 @@ from src.embeddings_plm import (
     get_default_plm_engine,
 )
 from src.exceptions import ArtifactIntegrityError
-from src.ingest_panel0 import build_peptide_smiles, load_monomer_dictionary
-from src.models import HelicalVectorResult, PhysicochemicalDescriptors
+from src.ingest_panel0 import build_peptide_smiles, load_monomer_dictionary, parse_modification_signature
+from src.models import ChemicalModInfo, HelicalVectorResult, PhysicochemicalDescriptors
 from src.storage.artifacts import load_verified_joblib, save_verified_joblib
 
 logger = logging.getLogger(__name__)
@@ -383,11 +383,14 @@ class ConformalPLMPredictorSuite:
         rows_quant: List[Dict[str, Any]] = []
         rows_fasta_only: List[Dict[str, Any]] = []
         seen_seqs: set[str] = set()
+        seen_keys: set[Tuple[str, str]] = set()
 
         for _, r in db_df.iterrows():
             seq = str(r.get("sequence", "")).strip().upper()
-            if len(seq) < 5 or len(seq) > 60 or not set(seq).issubset(CLEAN_AA_SET) or seq in seen_seqs:
+            mod_sig = str(r.get("modification_signature") or "CANONICAL").strip() or "CANONICAL"
+            if len(seq) < 5 or len(seq) > 60 or not set(seq).issubset(CLEAN_AA_SET) or (seq, mod_sig) in seen_keys:
                 continue
+            seen_keys.add((seq, mod_sig))
             seen_seqs.add(seq)
             cat = str(r.get("activity_category", "AMP"))
             src_db = str(r.get("source_db", ""))
@@ -422,6 +425,7 @@ class ConformalPLMPredictorSuite:
 
             entry = {
                 "sequence": seq,
+                "modification_signature": mod_sig,
                 "is_acp": is_acp,
                 "is_amp": is_amp,
                 "is_tox": is_tox,
@@ -689,17 +693,26 @@ class ConformalPLMPredictorSuite:
             raise ValueError(f"Insuficientes secuencias ({len(rows)}) para entrenar y calibrar la suite PLM.")
 
         seqs = [r["sequence"] for r in rows]
-        smiles_list = [build_peptide_smiles(s, monomer_dict=m_dict) for s in seqs]
+        row_mods = [parse_modification_signature(r.get("modification_signature")) for r in rows]
+        smiles_list = [
+            build_peptide_smiles(s, n_term_mod=n_m, c_term_mod=c_m, non_natural_positions=nn, monomer_dict=m_dict)
+            for s, (n_m, c_m, nn) in zip(seqs, row_mods, strict=True)
+        ]
 
         esm_mat, emb_backend = eng.embed_sequences(seqs)
         morgan_mat = np.vstack([compute_rdkit_morgan_fingerprint(sm) for sm in smiles_list]).astype(np.float32)
         phys_mat = np.vstack(
             [
                 build_physchem_feature_vector(
-                    compute_descriptors(s, monomer_dict=m_dict),
-                    compute_helical_vector(s, monomer_dict=m_dict),
+                    compute_descriptors(s, n_term_mod=n_m, c_term_mod=c_m, non_natural_positions=nn, monomer_dict=m_dict),
+                    compute_helical_vector(
+                        s,
+                        chem_info=ChemicalModInfo(n_term_mod=n_m, c_term_mod=c_m, non_natural_positions=nn),
+                        non_natural_positions=nn,
+                        monomer_dict=m_dict,
+                    ),
                 )
-                for s in seqs
+                for s, (n_m, c_m, nn) in zip(seqs, row_mods, strict=True)
             ]
         ).astype(np.float32)
         esm_morgan = np.hstack([esm_mat, morgan_mat])

@@ -137,6 +137,16 @@ def test_idealized_alpha_helix_independent_numpy_geometry_and_3dhm(monomer_dict:
     rep_pro = analyze_pdb_structure(pro_pdb, sequence="AAAAAAAAAAAAPAAAAAAAAAA", is_fallback=True)
     assert rep_pro.end_to_end_distance_a < rep_ala.end_to_end_distance_a
 
+    # P1 fix: >= 2 internal Prolines preserve continuous CA(i)-CA(i+1) bond lengths (< 4.5 A)
+    multi_pro_pdb = build_idealized_alpha_helix_pdb("AAAAAPAAAAAAAPAAAAAAA")
+    ca_coords = [
+        np.array([float(ln[30:38]), float(ln[38:46]), float(ln[46:54])], dtype=float)
+        for ln in multi_pro_pdb.splitlines()
+        if ln.startswith("ATOM") and ln[12:16].strip() == "CA"
+    ]
+    ca_steps = [float(np.linalg.norm(ca_coords[i + 1] - ca_coords[i])) for i in range(len(ca_coords) - 1)]
+    assert all(3.0 <= d <= 4.5 for d in ca_steps), f"Discontinuous CA bond step across multi-Proline helix: {ca_steps}"
+
 
 def test_idealized_fallback_honest_labeling_and_non_canonical_probe(
     monomer_dict: dict, tmp_path: Path
@@ -247,6 +257,17 @@ def test_wetlab_csv_censored_operators_gmmic_and_isolated_duckdb(
     # Template generation works for both wide and long formats
     assert "mic_um,ic50_um" in generate_wetlab_assay_template_csv([pool_rec], template_format="wide")
     assert "assay_type,target_name" in generate_wetlab_assay_template_csv([pool_rec], template_format="long")
+
+    # P1 fix: Wide CSV preserves per-endpoint censoring operators and highlights censored primary_op
+    mixed_wide = (
+        "batch_id,name,raw_sequence,mic_um,hc50_um,target_organisms,notes\n"
+        f"DBTL-W,CandW,{seq1},8.0,>128,E. coli,Mixed censoring\n"
+    )
+    w_recs, _ = parse_wetlab_assay_csv(mixed_wide, default_batch_id="DBTL-W")
+    assert len(w_recs) == 1
+    assert w_recs[0].is_censored is True
+    assert w_recs[0].value_operator == ">"
+    assert w_recs[0].endpoint_operators == {"mic": "=", "hc50": ">"}
 
 
 def test_active_learning_maxmin_beats_redundant_clustering(monomer_dict: dict) -> None:

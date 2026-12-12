@@ -160,6 +160,28 @@ def compute_modification_signature(
     return "|".join(parts) if parts else "CANONICAL"
 
 
+def parse_modification_signature(
+    mod_sig: Optional[str],
+) -> Tuple[Optional[str], Optional[str], Dict[int, str]]:
+    """Decodifica `modification_signature` en `(n_term_mod, c_term_mod, non_natural_positions)`."""
+    raw = str(mod_sig or "").strip()
+    if not raw or raw == "CANONICAL" or raw.startswith("SMILES:"):
+        return None, None, {}
+    n_mod: Optional[str] = None
+    c_mod: Optional[str] = None
+    nnaas: Dict[int, str] = {}
+    for part in raw.split("|"):
+        if part.startswith("N:") and len(part) > 2:
+            n_mod = part[2:].strip()
+        elif part.startswith("C:") and len(part) > 2:
+            c_mod = part[2:].strip()
+        elif ":" in part:
+            pos_s, mod_name = part.split(":", 1)
+            if pos_s.strip().isdigit() and mod_name.strip():
+                nnaas[int(pos_s.strip())] = mod_name.strip()
+    return n_mod, c_mod, nnaas
+
+
 def format_modified_sequence(
     canonical_sequence: str,
     n_term_mod: Optional[str] = None,
@@ -414,6 +436,8 @@ def _tokenize_and_map_residues(
         elif tok.upper() in STANDARD_AAS:
             canonical_chars.append(tok.upper())
             display_tokens.append(tok.upper())
+        elif tok.strip():
+            logger.warning("Token no reconocido omitido al parsear secuencia: %r", tok)
 
     return "".join(canonical_chars), display_tokens, non_natural_positions
 
@@ -624,9 +648,15 @@ def sliding_window_truncation(
                 non_natural_positions=sub_nnaas,
                 monomer_dict=m_dict,
             )
+            sub_chem = ChemicalModInfo(
+                n_term_mod=sub_n_term,
+                c_term_mod=sub_c_term,
+                non_natural_positions=sub_nnaas,
+            )
             hel = compute_helical_vector(
                 sub_seq,
                 angle_step_deg=100.0,
+                chem_info=sub_chem,
                 non_natural_positions=sub_nnaas,
                 monomer_dict=m_dict,
             )

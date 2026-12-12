@@ -210,11 +210,11 @@ def test_vault_schema_19_descriptors_and_entry_key_deduplication(tmp_path: Path)
         "GFLKAIKHVGKAVGKAALKAVKK::4:dK",
     }
 
-    # Verify M1 descriptors in vault are computed on clean_seq (documented assumption in ref/03 S5)
+    # P1 fix: compute_entry_m1_descriptors parses modification_signature for caps/NNAAs
     can_row = df[df["entry_key"] == "GFLKAIKHVGKAVGKAALKAVKK::CANONICAL"].iloc[0]
     cap_row = df[df["entry_key"] == "GFLKAIKHVGKAVGKAALKAVKK::N:Ac|C:NH2"].iloc[0]
-    assert float(can_row["mw"]) == float(cap_row["mw"])
-    assert float(can_row["half_life_min"]) == float(cap_row["half_life_min"])
+    assert float(cap_row["mw"]) > float(can_row["mw"])
+    assert float(cap_row["helix_propensity_pct"]) > float(can_row["helix_propensity_pct"])
 
 
 @pytest.mark.unit
