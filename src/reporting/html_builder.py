@@ -183,39 +183,23 @@ def _wrap_panel_page(
 """
 
 
-def build_offline_panel_html_pages(
-    project_name: str,
-    records: Sequence[PeptideRecord],
-    filter_cfg: FilterConfig,
+def _build_html_index_page(
+    clean_proj: str,
+    now_str: str,
     pdf_filename: str,
-    selected_ids: Optional[Sequence[str]] = None,
-    topology_cache: Optional[Dict[str, Any]] = None,
-    knn_hits: Optional[Sequence[NeighborHit]] = None,
-    motor_a_state: Optional[Dict[str, Any]] = None,
-    motor_b_state: Optional[Dict[str, Any]] = None,
-    structure_reports: Optional[Dict[str, Any]] = None,
-    al_candidates: Optional[Sequence[Any]] = None,
-    wetlab_summary_df: Optional[pd.DataFrame] = None,
-) -> Dict[str, str]:
-    """Construye una copia HTML interactiva 100% offline por cada panel de la plataforma."""
-    pages: Dict[str, str] = {}
-    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    clean_proj = (project_name or "CAD_Peptides_Proyecto").strip()
-
-    pages["paneles_html/plotly.min.js"] = get_plotlyjs()
-
-    df_full = records_to_dataframe(records)
-    sel_set = set(selected_ids or [])
-    wheel_order = [r for r in records if r.id in sel_set] + [r for r in records if r.id not in sel_set]
-    rec_ids = {r.id for r in records}
-    rel_3d = {rid: rep for rid, rep in (structure_reports or {}).items() if rid in rec_ids}
-
+    filter_cfg: FilterConfig,
+    records: Sequence[PeptideRecord],
+    df_full: pd.DataFrame,
+    rel_3d_count: int,
+) -> str:
     n_tot = len(records)
     n_viab = sum(1 for r in records if r.functional.passes_exclusion_filters)
     n_plm = sum(1 for r in records if r.functional.plm_model_id)
     gens = sorted({f"Gen_{r.generation}" for r in records})
-
-    idx_cols = [c for c in ["name", "generation", "length", "mw", "net_charge_ph7_4", "mu_h", "acp_score", "hc50_um", "ad_status", "viability_status", "raw_sequence"] if c in df_full.columns]
+    idx_cols = [
+        c for c in ["name", "generation", "length", "mw", "net_charge_ph7_4", "mu_h", "acp_score", "hc50_um", "ad_status", "viability_status", "raw_sequence"]
+        if c in df_full.columns
+    ]
     idx_body = f"""
     <h1>📁 Proyecto: {html.escape(clean_proj)}</h1>
     <div class="meta">
@@ -228,7 +212,7 @@ def build_offline_panel_html_pages(
       <div class="kpi"><div class="lbl">Viables (Módulo 2)</div><div class="val">{n_viab} / {n_tot}</div></div>
       <div class="kpi"><div class="lbl">Generaciones</div><div class="val">{html.escape(', '.join(gens) or '-')}</div></div>
       <div class="kpi"><div class="lbl">Con PLM + Conformal</div><div class="val">{n_plm} / {n_tot}</div></div>
-      <div class="kpi"><div class="lbl">Modelos 3D (.pdb)</div><div class="val">{len(rel_3d)}</div></div>
+      <div class="kpi"><div class="lbl">Modelos 3D (.pdb)</div><div class="val">{rel_3d_count}</div></div>
     </div>
     <h2>Navegación por Paneles</h2>
     <div class="card-grid">
@@ -241,10 +225,19 @@ def build_offline_panel_html_pages(
     <h2>Resumen Rápido de Péptidos Incluidos</h2>
     {_df_to_styled_html(df_full[idx_cols])}
     """
-    pages["paneles_html/index.html"] = _wrap_panel_page(
+    return _wrap_panel_page(
         "index.html", "Resumen del Proyecto", clean_proj, now_str, idx_body, include_plotly_script=False
     )
 
+
+def _build_html_m1_page(
+    clean_proj: str,
+    now_str: str,
+    records: Sequence[PeptideRecord],
+    wheel_order: Sequence[PeptideRecord],
+    df_full: pd.DataFrame,
+    selected_ids: Optional[Sequence[str]],
+) -> str:
     m1_cols = [
         c for c in [
             "name", "generation", "length", "mw", "net_charge_ph7_4", "net_charge_ph6_4",
@@ -262,11 +255,7 @@ def build_offline_panel_html_pages(
         "<h2>Espacio Químico 2D Interactivo</h2>",
         _plotly_div(plot_chemical_space_2d(records, selected_ids=selected_ids)),
     ]
-    wheel_divs = [
-        _plotly_div(plot_helical_wheel(rec))
-        for rec in wheel_order[:6]
-        if rec.helical.wheel_points
-    ]
+    wheel_divs = [_plotly_div(plot_helical_wheel(rec)) for rec in wheel_order[:6] if rec.helical.wheel_points]
     if wheel_divs:
         m1_parts.append("<h2>Ruedas Helicoidales Alfa Interactivas (Top / Seleccionadas)</h2>")
         m1_parts.append(f'<div class="two-col">{"".join(wheel_divs)}</div>')
@@ -276,10 +265,19 @@ def build_offline_panel_html_pages(
             m1_parts.append(_plotly_div(plot_hierarchical_clustering(records)))
         except Exception:
             logger.debug("Hierarchical clustering chart failed in HTML report", exc_info=True)
-    pages["paneles_html/modulo_1_descriptores.html"] = _wrap_panel_page(
+    return _wrap_panel_page(
         "modulo_1_descriptores.html", "Módulo 1: Descriptores", clean_proj, now_str, "\n".join(m1_parts)
     )
 
+
+def _build_html_m2_page(
+    clean_proj: str,
+    now_str: str,
+    records: Sequence[PeptideRecord],
+    df_full: pd.DataFrame,
+    filter_cfg: FilterConfig,
+    selected_ids: Optional[Sequence[str]],
+) -> str:
     m2_cols = [
         c for c in [
             "name", "generation", "acp_score", "acp_ci_low", "acp_ci_high",
@@ -309,10 +307,18 @@ def build_offline_panel_html_pages(
         _plotly_div(plot_pyampa_strain_heatmap(records[:15])),
         _plotly_div(plot_cavaco_halflife_breakdown(records[:15])),
     ]
-    pages["paneles_html/modulo_2_funcional.html"] = _wrap_panel_page(
+    return _wrap_panel_page(
         "modulo_2_funcional.html", "Módulo 2: Funcional", clean_proj, now_str, "\n".join(m2_parts)
     )
 
+
+def _build_html_m3_page(
+    clean_proj: str,
+    now_str: str,
+    topology_cache: Optional[Dict[str, Any]],
+    knn_hits: Optional[Sequence[NeighborHit]],
+    selected_ids: Optional[Sequence[str]],
+) -> str:
     m3_parts = ["<h1>🌐 Módulo 3: Bases de Datos, Topología del Espacio Químico y k-NN</h1>"]
     if topology_cache:
         from src.database_mod3 import (
@@ -379,10 +385,19 @@ def build_offline_panel_html_pages(
     else:
         m3_parts.append('<div class="note-box">No se había ejecutado la consulta k-NN al momento de generar este reporte.</div>')
 
-    pages["paneles_html/modulo_3_topologia_knn.html"] = _wrap_panel_page(
+    return _wrap_panel_page(
         "modulo_3_topologia_knn.html", "Módulo 3: Topología y k-NN", clean_proj, now_str, "\n".join(m3_parts)
     )
 
+
+def _build_html_p4_page(
+    clean_proj: str,
+    now_str: str,
+    records: Sequence[PeptideRecord],
+    motor_a_state: Optional[Dict[str, Any]],
+    motor_b_state: Optional[Dict[str, Any]],
+    selected_ids: Optional[Sequence[str]],
+) -> str:
     p4_parts = ["<h1>🧬 Panel 4: Rediseño Dirigido, Motor A y Motor B (Infill NSGA-II)</h1>"]
     has_p4_any = False
     if motor_a_state and motor_a_state.get("candidates"):
@@ -429,10 +444,18 @@ def build_offline_panel_html_pages(
             '<div class="note-box">No había corridas activas de Motor A o Motor B al exportar este paquete. '
             'Cuando ejecutes alguno de los mutadores en el Panel 4 y regeneres el reporte, aparecerán aquí sus tablas, alineamientos y frente de Pareto.</div>'
         )
-    pages["paneles_html/panel_4_mutadores.html"] = _wrap_panel_page(
+    return _wrap_panel_page(
         "panel_4_mutadores.html", "Panel 4: Mutadores", clean_proj, now_str, "\n".join(p4_parts)
     )
 
+
+def _build_html_p5_page(
+    clean_proj: str,
+    now_str: str,
+    rel_3d: Dict[str, Any],
+    al_candidates: Optional[Sequence[Any]],
+    wetlab_summary_df: Optional[pd.DataFrame],
+) -> str:
     p5_parts = ["<h1>🔬 Panel 5: Validación Estructural 3D Top-K y Ciclo Wet-Lab (Active Learning)</h1>"]
     if rel_3d:
         from src.structure_3d import HAS_PY3DMOL, build_3dmol_viewer_html, plot_structure_3d_plotly
@@ -469,8 +492,52 @@ def build_offline_panel_html_pages(
         p5_parts.append("<h2>Resumen Experimental Wet-Lab Consolidado (GM-MIC, Tumoral, PBMCs y Hemólisis)</h2>")
         p5_parts.append(_df_to_styled_html(wetlab_summary_df))
 
-    pages["paneles_html/panel_5_3d_active_learning.html"] = _wrap_panel_page(
+    return _wrap_panel_page(
         "panel_5_3d_active_learning.html", "Panel 5: 3D y Active Learning", clean_proj, now_str, "\n".join(p5_parts)
     )
 
-    return pages
+
+def build_offline_panel_html_pages(
+    project_name: str,
+    records: Sequence[PeptideRecord],
+    filter_cfg: FilterConfig,
+    pdf_filename: str,
+    selected_ids: Optional[Sequence[str]] = None,
+    topology_cache: Optional[Dict[str, Any]] = None,
+    knn_hits: Optional[Sequence[NeighborHit]] = None,
+    motor_a_state: Optional[Dict[str, Any]] = None,
+    motor_b_state: Optional[Dict[str, Any]] = None,
+    structure_reports: Optional[Dict[str, Any]] = None,
+    al_candidates: Optional[Sequence[Any]] = None,
+    wetlab_summary_df: Optional[pd.DataFrame] = None,
+) -> Dict[str, str]:
+    """Construye una copia HTML interactiva 100% offline por cada panel de la plataforma."""
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    clean_proj = (project_name or "CAD_Peptides_Proyecto").strip()
+    df_full = records_to_dataframe(records)
+    sel_set = set(selected_ids or [])
+    wheel_order = [r for r in records if r.id in sel_set] + [r for r in records if r.id not in sel_set]
+    rec_ids = {r.id for r in records}
+    rel_3d = {rid: rep for rid, rep in (structure_reports or {}).items() if rid in rec_ids}
+
+    return {
+        "paneles_html/plotly.min.js": get_plotlyjs(),
+        "paneles_html/index.html": _build_html_index_page(
+            clean_proj, now_str, pdf_filename, filter_cfg, records, df_full, len(rel_3d)
+        ),
+        "paneles_html/modulo_1_descriptores.html": _build_html_m1_page(
+            clean_proj, now_str, records, wheel_order, df_full, selected_ids
+        ),
+        "paneles_html/modulo_2_funcional.html": _build_html_m2_page(
+            clean_proj, now_str, records, df_full, filter_cfg, selected_ids
+        ),
+        "paneles_html/modulo_3_topologia_knn.html": _build_html_m3_page(
+            clean_proj, now_str, topology_cache, knn_hits, selected_ids
+        ),
+        "paneles_html/panel_4_mutadores.html": _build_html_p4_page(
+            clean_proj, now_str, records, motor_a_state, motor_b_state, selected_ids
+        ),
+        "paneles_html/panel_5_3d_active_learning.html": _build_html_p5_page(
+            clean_proj, now_str, rel_3d, al_candidates, wetlab_summary_df
+        ),
+    }

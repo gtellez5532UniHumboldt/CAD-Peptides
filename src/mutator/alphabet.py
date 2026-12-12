@@ -192,41 +192,23 @@ def _compute_crowding_distance(objectives: np.ndarray, front_indices: List[int])
     return distances
 
 
-def _constrained_non_dominated_sort(objectives: np.ndarray, cv: np.ndarray) -> List[List[int]]:
-    """
-    Fast Non-Dominated Sorting con dominancia restringida de Deb (2002):
-    - Toda solución factible (`cv <= 0`) domina estrictamente a una infactible (`cv > 0`).
-    - Entre dos soluciones infactibles domina la de menor violación acumulada `cv`.
-    - Entre dos soluciones factibles aplica dominancia de Pareto estándar sobre `objectives`.
-    """
-    n_pop = objectives.shape[0]
-    if n_pop == 0:
-        return []
-    dominated_by: List[List[int]] = [[] for _ in range(n_pop)]
-    domination_count = np.zeros(n_pop, dtype=int)
-    fronts: List[List[int]] = [[]]
+def _constrained_dominates(objectives: np.ndarray, cv: np.ndarray, i: int, j: int) -> bool:
+    cvi, cvj = float(cv[i]), float(cv[j])
+    if cvi <= 0.0 and cvj > 0.0:
+        return True
+    if cvi > 0.0 and cvj <= 0.0:
+        return False
+    if cvi > 0.0 and cvj > 0.0:
+        return cvi < cvj
+    return bool(np.all(objectives[i] <= objectives[j]) and np.any(objectives[i] < objectives[j]))
 
-    def _dominates(i: int, j: int) -> bool:
-        cvi, cvj = float(cv[i]), float(cv[j])
-        if cvi <= 0.0 and cvj > 0.0:
-            return True
-        if cvi > 0.0 and cvj <= 0.0:
-            return False
-        if cvi > 0.0 and cvj > 0.0:
-            return cvi < cvj
-        return bool(np.all(objectives[i] <= objectives[j]) and np.any(objectives[i] < objectives[j]))
 
-    for p in range(n_pop):
-        for q in range(n_pop):
-            if p == q:
-                continue
-            if _dominates(p, q):
-                dominated_by[p].append(q)
-            elif _dominates(q, p):
-                domination_count[p] += 1
-        if domination_count[p] == 0:
-            fronts[0].append(p)
-
+def _peel_pareto_fronts(
+    dominated_by: List[List[int]],
+    domination_count: np.ndarray,
+    first_front: List[int],
+) -> List[List[int]]:
+    fronts: List[List[int]] = [first_front]
     i = 0
     while i < len(fronts) and fronts[i]:
         next_front: List[int] = []
@@ -239,6 +221,34 @@ def _constrained_non_dominated_sort(objectives: np.ndarray, cv: np.ndarray) -> L
         if next_front:
             fronts.append(next_front)
     return [f for f in fronts if f]
+
+
+def _constrained_non_dominated_sort(objectives: np.ndarray, cv: np.ndarray) -> List[List[int]]:
+    """
+    Fast Non-Dominated Sorting con dominancia restringida de Deb (2002):
+    - Toda solución factible (`cv <= 0`) domina estrictamente a una infactible (`cv > 0`).
+    - Entre dos soluciones infactibles domina la de menor violación acumulada `cv`.
+    - Entre dos soluciones factibles aplica dominancia de Pareto estándar sobre `objectives`.
+    """
+    n_pop = objectives.shape[0]
+    if n_pop == 0:
+        return []
+    dominated_by: List[List[int]] = [[] for _ in range(n_pop)]
+    domination_count = np.zeros(n_pop, dtype=int)
+    first_front: List[int] = []
+
+    for p in range(n_pop):
+        for q in range(n_pop):
+            if p == q:
+                continue
+            if _constrained_dominates(objectives, cv, p, q):
+                dominated_by[p].append(q)
+            elif _constrained_dominates(objectives, cv, q, p):
+                domination_count[p] += 1
+        if domination_count[p] == 0:
+            first_front.append(p)
+
+    return _peel_pareto_fronts(dominated_by, domination_count, first_front)
 
 
 def _build_discrete_alphabet(
@@ -273,6 +283,183 @@ def _build_discrete_alphabet(
     return tokens
 
 
+def _compute_biophysical_directions(
+    seed_record: PeptideRecord,
+    x_col: str,
+    y_col: str,
+    target_x: float,
+    target_y: float,
+    objective_mode: str,
+) -> Dict[str, float]:
+    flat_seed = seed_record.to_flat_dict()
+    dx = target_x - float(flat_seed.get(x_col, 0.0))
+    dy = target_y - float(flat_seed.get(y_col, 0.0))
+
+    def _dir_for(cols: Tuple[str, ...], deadband: float = 0.02) -> float:
+        if objective_mode == "pareto_free_3obj":
+            return 0.0
+        val = 0.0
+        if x_col in cols and abs(dx) > deadband:
+            val += 1.0 if dx > 0 else -1.0
+        if y_col in cols and abs(dy) > deadband:
+            val += 1.0 if dy > 0 else -1.0
+        return float(np.clip(val, -1.0, 1.0))
+
+    dirs = {
+        "charge": _dir_for(("net_charge_ph7_4", "net_charge_ph7_0", "charge_density", "basic_fraction"), 0.2),
+        "tumor_ph": _dir_for(("net_charge_ph6_4", "delta_charge_tumor_ph"), 0.05),
+        "hydro": _dir_for(("hydrophobic_ratio", "gravy", "aliphatic_index", "hydrophobicity_eisenberg"), 0.01),
+        "muh": _dir_for(("mu_h", "mu_h_global"), 0.01),
+        "boman": _dir_for(("boman_index",), 0.05),
+        "hl": _dir_for(("half_life_min", "t_half_modified_min"), 0.5),
+        "arom": _dir_for(("aromaticity",), 0.01),
+        "stab": _dir_for(("instability_index", "spps_difficulty_score"), 1.0),
+    }
+    if objective_mode == "pareto_free_3obj":
+        dirs["muh"] = 0.6
+        dirs["hl"] = 0.4
+    return dirs
+
+
+def _score_nc_modifications(
+    aa: str,
+    is_polar_face: bool,
+    is_apolar_face: bool,
+    is_d: bool,
+    is_cat_nnaa: bool,
+    is_helix_nnaa: bool,
+) -> float:
+    score = 0.0
+    if is_d and is_apolar_face and aa in ("L", "F", "V", "A"):
+        score += 0.45
+    elif is_d and is_polar_face and aa in ("K", "R"):
+        score += 0.30
+    if is_cat_nnaa and is_polar_face:
+        score += 0.35
+    if is_helix_nnaa and is_apolar_face:
+        score += 0.35
+    if not is_polar_face and aa in ("K", "R", "D", "E", "Q", "N"):
+        score -= 0.25
+    return score
+
+
+def _score_base_face_and_nc(
+    aa: str,
+    is_polar_face: bool,
+    is_apolar_face: bool,
+    is_d: bool,
+    is_cat_nnaa: bool,
+    is_helix_nnaa: bool,
+) -> float:
+    score = 0.0
+    if is_polar_face:
+        if aa in ("K", "R") or is_cat_nnaa:
+            score += 0.55
+        elif aa in ("H", "Q", "N", "S", "T"):
+            score += 0.25
+        elif aa in ("W", "F", "I", "L", "M"):
+            score -= 0.45
+    elif is_apolar_face:
+        if aa in ("L", "I", "V", "A", "F") or is_helix_nnaa:
+            score += 0.45
+        elif aa in ("D", "E", "K", "R"):
+            score -= 0.55
+
+    if aa in ("C", "P"):
+        score -= 0.40
+    elif aa == "M":
+        score -= 0.15
+
+    return score + _score_nc_modifications(
+        aa, is_polar_face, is_apolar_face, is_d, is_cat_nnaa, is_helix_nnaa
+    )
+
+
+def _score_charge_direction(
+    aa: str,
+    is_polar_face: bool,
+    is_cat_nnaa: bool,
+    d_charge: float,
+    d_tumor_ph: float,
+) -> float:
+    score = 0.0
+    if d_charge > 0 and is_polar_face:
+        if aa in ("K", "R") or is_cat_nnaa:
+            score += 1.25 * d_charge
+        elif aa == "H":
+            score += 0.45 * d_charge
+        elif aa in ("D", "E"):
+            score -= 1.20 * d_charge
+    elif d_charge < 0 and is_polar_face:
+        if aa in ("S", "T", "N", "Q", "A", "G", "E"):
+            score += 0.90 * abs(d_charge)
+        elif aa in ("K", "R") or is_cat_nnaa:
+            score -= 0.90 * abs(d_charge)
+
+    if d_tumor_ph > 0 and is_polar_face and aa == "H":
+        score += 1.35 * d_tumor_ph
+    return score
+
+
+def _score_charge_hydro_muh(
+    aa: str,
+    mod_code: Optional[str],
+    is_polar_face: bool,
+    is_apolar_face: bool,
+    is_cat_nnaa: bool,
+    dirs: Dict[str, float],
+) -> float:
+    score = _score_charge_direction(aa, is_polar_face, is_cat_nnaa, dirs["charge"], dirs["tumor_ph"])
+    d_hydro = dirs["hydro"]
+    if d_hydro > 0 and not is_polar_face:
+        if aa in ("L", "I", "V", "F", "M") or mod_code == "Nle":
+            score += 1.15 * d_hydro
+        elif aa in ("A", "V"):
+            score += 0.55 * d_hydro
+    elif d_hydro < 0:
+        if aa in ("A", "G", "S", "T", "K", "H"):
+            score += 0.90 * abs(d_hydro)
+        elif aa in ("W", "F", "L", "I"):
+            score -= 0.85 * abs(d_hydro)
+
+    d_muh = dirs["muh"]
+    if d_muh > 0 and (
+        (is_polar_face and (aa in ("K", "R") or is_cat_nnaa))
+        or (is_apolar_face and aa in ("L", "I", "F", "V", "A"))
+    ):
+        score += 0.95 * d_muh
+    return score
+
+
+def _score_boman_hl_arom_stab(
+    aa: str,
+    is_d: bool,
+    is_cat_nnaa: bool,
+    is_helix_nnaa: bool,
+    dirs: Dict[str, float],
+) -> float:
+    score = 0.0
+    if dirs["boman"] > 0 and aa in ("R", "K", "N", "Q", "D", "E"):
+        score += 0.85 * dirs["boman"]
+    elif dirs["boman"] < 0 and aa in ("L", "I", "V", "A", "F"):
+        score += 0.85 * abs(dirs["boman"])
+
+    d_hl = dirs["hl"]
+    if d_hl > 0:
+        if aa == "W":
+            score -= 1.20 * d_hl
+        elif aa == "Y" or is_d or is_cat_nnaa or is_helix_nnaa:
+            score += 0.95 * d_hl
+        elif aa in ("A", "L", "I", "V"):
+            score += 0.45 * d_hl
+
+    if dirs["arom"] != 0 and aa in ("F", "W", "Y"):
+        score += (1.10 * dirs["arom"]) if dirs["arom"] > 0 else (-1.00 * abs(dirs["arom"]))
+    if dirs["stab"] < 0 and aa in ("A", "L", "V", "I", "K", "G"):
+        score += 0.50
+    return score
+
+
 def _compute_biophysical_preference_matrix(
     seed_record: PeptideRecord,
     x_col: str,
@@ -289,42 +476,8 @@ def _compute_biophysical_preference_matrix(
     aromaticidad, estabilidad e índice alifático), incluyendo soporte para D-aa y NNAAs.
     """
     n_res = len(seed_record.canonical_sequence)
-    n_tok = len(alphabet)
-    bio = np.zeros((n_res, n_tok), dtype=np.float64)
-
-    flat_seed = seed_record.to_flat_dict()
-    curr_x = float(flat_seed.get(x_col, 0.0))
-    curr_y = float(flat_seed.get(y_col, 0.0))
-    dx = target_x - curr_x
-    dy = target_y - curr_y
-
-    def _dir_for(cols: Tuple[str, ...], deadband: float = 0.02) -> float:
-        if objective_mode == "pareto_free_3obj":
-            return 0.0
-        val = 0.0
-        if x_col in cols and abs(dx) > deadband:
-            val += 1.0 if dx > 0 else -1.0
-        if y_col in cols and abs(dy) > deadband:
-            val += 1.0 if dy > 0 else -1.0
-        return float(np.clip(val, -1.0, 1.0))
-
-    d_charge = _dir_for(("net_charge_ph7_4", "net_charge_ph7_0", "charge_density", "basic_fraction"), 0.2)
-    d_tumor_ph = _dir_for(("net_charge_ph6_4", "delta_charge_tumor_ph"), 0.05)
-    d_hydro = _dir_for(("hydrophobic_ratio", "gravy", "aliphatic_index", "hydrophobicity_eisenberg"), 0.01)
-    d_muh = _dir_for(("mu_h", "mu_h_global"), 0.01)
-    d_boman = _dir_for(("boman_index",), 0.05)
-    d_hl = _dir_for(("half_life_min", "t_half_modified_min"), 0.5)
-    d_arom = _dir_for(("aromaticity",), 0.01)
-    d_stab = _dir_for(("instability_index", "spps_difficulty_score"), 1.0)
-
-    if objective_mode == "pareto_free_3obj":
-        d_muh = 0.6
-        d_hl = 0.4
-
-    polar_set = set("KRHDEQNST")
-    basic_set = set("KR")
-    hydro_strong = set("LIVFM")
-    arom_set = set("FWY")
+    bio = np.zeros((n_res, len(alphabet)), dtype=np.float64)
+    dirs = _compute_biophysical_directions(seed_record, x_col, y_col, target_x, target_y, objective_mode)
 
     for pt in seed_record.helical.wheel_points:
         pos0 = pt.index - 1
@@ -332,99 +485,15 @@ def _compute_biophysical_preference_matrix(
             continue
         is_polar_face = pt.delta_phi_polar_deg <= 85.0
         is_apolar_face = pt.delta_phi_apolar_deg <= 85.0
-
         for ti, (aa, mod_code) in enumerate(alphabet):
-            score = 0.0
             is_d = bool(mod_code and mod_code.startswith("d") and len(mod_code) == 2)
             is_cat_nnaa = mod_code in ("Orn", "Dab", "Dap")
             is_helix_nnaa = mod_code in ("Aib", "Nle")
-
-            if is_polar_face:
-                if aa in basic_set or is_cat_nnaa:
-                    score += 0.55
-                elif aa in ("H", "Q", "N", "S", "T"):
-                    score += 0.25
-                elif aa in ("W", "F", "I", "L", "M"):
-                    score -= 0.45
-            elif is_apolar_face:
-                if aa in ("L", "I", "V", "A", "F") or is_helix_nnaa:
-                    score += 0.45
-                elif aa in ("D", "E", "K", "R"):
-                    score -= 0.55
-
-            if aa in ("C", "P"):
-                score -= 0.40
-            elif aa == "M":
-                score -= 0.15
-
-            if d_charge > 0 and is_polar_face:
-                if aa in basic_set or is_cat_nnaa:
-                    score += 1.25 * d_charge
-                elif aa == "H":
-                    score += 0.45 * d_charge
-                elif aa in ("D", "E"):
-                    score -= 1.20 * d_charge
-            elif d_charge < 0 and is_polar_face:
-                if aa in ("S", "T", "N", "Q", "A", "G", "E"):
-                    score += 0.90 * abs(d_charge)
-                elif aa in basic_set or is_cat_nnaa:
-                    score -= 0.90 * abs(d_charge)
-
-            if d_tumor_ph > 0 and is_polar_face and aa == "H":
-                score += 1.35 * d_tumor_ph
-
-            if d_hydro > 0 and not is_polar_face:
-                if aa in hydro_strong or mod_code == "Nle":
-                    score += 1.15 * d_hydro
-                elif aa in ("A", "V"):
-                    score += 0.55 * d_hydro
-            elif d_hydro < 0:
-                if aa in ("A", "G", "S", "T", "K", "H"):
-                    score += 0.90 * abs(d_hydro)
-                elif aa in ("W", "F", "L", "I"):
-                    score -= 0.85 * abs(d_hydro)
-
-            if d_muh > 0:
-                if is_polar_face and (aa in basic_set or is_cat_nnaa):
-                    score += 0.95 * d_muh
-                elif is_apolar_face and aa in ("L", "I", "F", "V", "A"):
-                    score += 0.95 * d_muh
-
-            if d_boman > 0 and aa in ("R", "K", "N", "Q", "D", "E"):
-                score += 0.85 * d_boman
-            elif d_boman < 0 and aa in ("L", "I", "V", "A", "F"):
-                score += 0.85 * abs(d_boman)
-
-            if d_hl > 0:
-                if aa == "W":
-                    score -= 1.20 * d_hl
-                elif aa == "Y" or is_d or is_cat_nnaa or is_helix_nnaa:
-                    score += 0.95 * d_hl
-                elif aa in ("A", "L", "I", "V"):
-                    score += 0.45 * d_hl
-
-            if d_arom > 0 and aa in arom_set:
-                score += 1.10 * d_arom
-            elif d_arom < 0 and aa in arom_set:
-                score -= 1.00 * abs(d_arom)
-
-            if d_stab < 0 and aa in ("A", "L", "V", "I", "K", "G"):
-                score += 0.50
-
-            if is_d:
-                if is_apolar_face and aa in ("L", "F", "V", "A"):
-                    score += 0.45
-                elif is_polar_face and aa in ("K", "R"):
-                    score += 0.30
-            if is_cat_nnaa and is_polar_face:
-                score += 0.35
-            if is_helix_nnaa and is_apolar_face:
-                score += 0.35
-
-            if not is_polar_face and aa in polar_set and aa not in ("H", "S", "T"):
-                score -= 0.25
-
-            bio[pos0, ti] = score
+            bio[pos0, ti] = (
+                _score_base_face_and_nc(aa, is_polar_face, is_apolar_face, is_d, is_cat_nnaa, is_helix_nnaa)
+                + _score_charge_hydro_muh(aa, mod_code, is_polar_face, is_apolar_face, is_cat_nnaa, dirs)
+                + _score_boman_hl_arom_stab(aa, is_d, is_cat_nnaa, is_helix_nnaa, dirs)
+            )
     return bio
 
 

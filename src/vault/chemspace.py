@@ -332,6 +332,137 @@ def compute_2d_manifold_projection(
     return combined_df, used_method
 
 
+def _train_som_weights(
+    db_scaled: np.ndarray,
+    nx: int,
+    ny: int,
+    num_iterations: int,
+    random_seed: int,
+) -> Tuple[np.ndarray, Any]:
+    n_feat = db_scaled.shape[1]
+    if HAS_MINISOM and MiniSom is not None and len(db_scaled) >= 4:
+        som = MiniSom(
+            x=nx, y=ny, input_len=n_feat, sigma=1.2, learning_rate=0.45, random_seed=random_seed
+        )
+        som.pca_weights_init(db_scaled)
+        som.train_random(db_scaled, num_iteration=num_iterations)
+        weights_scaled = som.get_weights()
+
+        def _get_bmu(vec_s: np.ndarray) -> Tuple[int, int]:
+            w = som.winner(vec_s)
+            return int(w[0]), int(w[1])
+
+        return weights_scaled, _get_bmu
+
+    pca = PCA(n_components=2, random_state=random_seed)
+    pts = pca.fit_transform(db_scaled)
+    x_bins = np.linspace(pts[:, 0].min() - 0.5, pts[:, 0].max() + 0.5, nx)
+    y_bins = np.linspace(pts[:, 1].min() - 0.5, pts[:, 1].max() + 0.5, ny)
+    weights_scaled = np.zeros((nx, ny, n_feat), dtype=float)
+    for ix in range(nx):
+        for iy in range(ny):
+            weights_scaled[ix, iy, :] = pca.inverse_transform(np.array([[x_bins[ix], y_bins[iy]]]))[0]
+
+    def _get_bmu(vec_s: np.ndarray) -> Tuple[int, int]:
+        diffs = np.linalg.norm(weights_scaled - vec_s, axis=2)
+        idx = np.unravel_index(np.argmin(diffs), (nx, ny))
+        return int(idx[0]), int(idx[1])
+
+    return weights_scaled, _get_bmu
+
+
+def _som_target_profile(targeting_mode: str) -> Tuple[Dict[str, float], float, float, float]:
+    if targeting_mode == "AMP_FOCUSED":
+        return {"Dual AMP+ACP": 0.95, "AMP": 1.0, "ACP": 0.45, "Hemolytic/Toxic": -0.75}, 5.8, 4.8, 0.44
+    if targeting_mode == "ACP_FOCUSED":
+        return {"Dual AMP+ACP": 0.95, "ACP": 1.0, "AMP": 0.45, "Hemolytic/Toxic": -0.75}, 6.8, 4.5, 0.45
+    return {"Dual AMP+ACP": 1.0, "ACP": 0.85, "AMP": 0.70, "Hemolytic/Toxic": -0.70}, 6.5, 5.0, 0.45
+
+
+def _score_som_evidence_row(row_db: pd.Series, cat_weight_map: Dict[str, float]) -> float:
+    ev_score = cat_weight_map.get(str(row_db["activity_category"]), 0.5)
+    mic = _safe_float(row_db.get("reported_mic_um"))
+    ic50 = _safe_float(row_db.get("reported_ic50_um"))
+    hc50 = _safe_float(row_db.get("reported_hc50_um"))
+    if mic is not None and mic <= 10.0:
+        ev_score += 0.15
+    if ic50 is not None and ic50 <= 15.0:
+        ev_score += 0.15
+    if hc50 is not None:
+        ev_score += 0.15 if hc50 >= 120.0 else (-0.35 if hc50 < 60.0 else 0.0)
+    return float(np.clip(ev_score, -1.0, 1.3))
+
+
+def _compute_som_hotspots(
+    weights_real: np.ndarray,
+    occupancy_grid: np.ndarray,
+    cat_score_accum: np.ndarray,
+    node_peptides: Dict[Tuple[int, int], List[str]],
+    features: Sequence[str],
+    nx: int,
+    ny: int,
+    target_charge: float,
+    charge_span: float,
+    target_hr: float,
+    targeting_mode: str,
+    sparse_db_warning: bool,
+) -> Tuple[np.ndarray, List[UnexploredHotspot]]:
+    potential_grid = np.zeros((nx, ny), dtype=float)
+    hotspots: List[UnexploredHotspot] = []
+
+    for ix in range(nx):
+        for iy in range(ny):
+            real_vec = weights_real[ix, iy]
+            desc_map = {features[i]: round(float(real_vec[i]), 3) for i in range(len(features))}
+            charge = desc_map.get("net_charge_ph7_4", 6.0)
+            mu_h = desc_map.get("mu_h", 0.60)
+            hr = desc_map.get("hydrophobic_ratio", 0.45)
+
+            intrinsic_potential = (
+                0.38 * max(0.0, 1.0 - abs(charge - target_charge) / charge_span)
+                + 0.34 * min(1.0, max(0.0, (mu_h - 0.25) / 0.50))
+                + 0.28 * max(0.0, 1.0 - abs(hr - target_hr) / 0.24)
+            )
+            neighbor_bonus, n_count, nearest_names = 0.0, 0, []
+            for nix in range(max(0, ix - 1), min(nx, ix + 2)):
+                for niy in range(max(0, iy - 1), min(ny, iy + 2)):
+                    occ = occupancy_grid[nix, niy]
+                    if occ > 0:
+                        neighbor_bonus += cat_score_accum[nix, niy] / occ
+                        n_count += 1
+                        nearest_names.extend(node_peptides[(nix, niy)][:2])
+            if n_count > 0:
+                neighbor_bonus /= n_count
+
+            combined_pot = float(np.clip(0.55 * intrinsic_potential + 0.45 * max(0.0, neighbor_bonus), 0.0, 1.0))
+            potential_grid[ix, iy] = round(combined_pot, 3)
+
+            occ_here = int(occupancy_grid[ix, iy])
+            if occ_here <= 1 and n_count >= 1 and combined_pot >= 0.52 and 3.0 <= charge <= 10.0 and mu_h >= 0.42:
+                caveat = " [Nota: DB pequeña — validar contra vecindario]" if sparse_db_warning else ""
+                rationale = (
+                    f"Neurona SOM ({ix},{iy}) subexplorada (ocupación={occ_here}, vecinos={n_count}) "
+                    f"[{targeting_mode}]: Carga~{charge:+.2f}, μH~{mu_h:.2f}, HR~{hr:.2f}, "
+                    f"Alifático~{desc_map.get('aliphatic_index', 95.0):.1f}, "
+                    f"Boman~{desc_map.get('boman_index', 0.3):.2f}.{caveat}"
+                )
+                hotspots.append(
+                    UnexploredHotspot(
+                        hotspot_id=f"HS-{ix}{iy}",
+                        som_node=(ix, iy),
+                        proj_x=float(ix),
+                        proj_y=float(iy),
+                        occupancy_count=occ_here,
+                        potential_score=round(combined_pot, 3),
+                        target_descriptors=desc_map,
+                        nearest_known_peptides=list(dict.fromkeys(nearest_names))[:4],
+                        rationale=rationale,
+                    )
+                )
+    hotspots.sort(key=lambda h: (-h.potential_score, h.occupancy_count))
+    return potential_grid, hotspots[:8]
+
+
 def compute_som_grid_analysis(
     db_df: pd.DataFrame,
     pool_records: Sequence[PeptideRecord],
@@ -352,78 +483,25 @@ def compute_som_grid_analysis(
     db_mat = db_df[features].fillna(0.0).to_numpy(dtype=float)
     scaler = StandardScaler()
     db_scaled = scaler.fit_transform(db_mat)
-
-    if HAS_MINISOM and MiniSom is not None and len(db_scaled) >= 4:
-        som = MiniSom(
-            x=nx,
-            y=ny,
-            input_len=len(features),
-            sigma=1.2,
-            learning_rate=0.45,
-            random_seed=random_seed,
-        )
-        som.pca_weights_init(db_scaled)
-        som.train_random(db_scaled, num_iteration=num_iterations)
-        weights_scaled = som.get_weights()
-
-        def _get_bmu(vec_s: np.ndarray) -> Tuple[int, int]:
-            w = som.winner(vec_s)
-            return int(w[0]), int(w[1])
-    else:
-        pca = PCA(n_components=2, random_state=random_seed)
-        pts = pca.fit_transform(db_scaled)
-        x_bins = np.linspace(pts[:, 0].min() - 0.5, pts[:, 0].max() + 0.5, nx)
-        y_bins = np.linspace(pts[:, 1].min() - 0.5, pts[:, 1].max() + 0.5, ny)
-        weights_scaled = np.zeros((nx, ny, len(features)), dtype=float)
-        for ix in range(nx):
-            for iy in range(ny):
-                weights_scaled[ix, iy, :] = pca.inverse_transform(np.array([[x_bins[ix], y_bins[iy]]]))[0]
-
-        def _get_bmu(vec_s: np.ndarray) -> Tuple[int, int]:
-            diffs = np.linalg.norm(weights_scaled - vec_s, axis=2)
-            idx = np.unravel_index(np.argmin(diffs), (nx, ny))
-            return int(idx[0]), int(idx[1])
+    weights_scaled, get_bmu = _train_som_weights(db_scaled, nx, ny, num_iterations, random_seed)
 
     occupancy_grid = np.zeros((nx, ny), dtype=int)
     cat_score_accum = np.zeros((nx, ny), dtype=float)
     node_peptides: Dict[Tuple[int, int], List[str]] = {(ix, iy): [] for ix in range(nx) for iy in range(ny)}
-
-    if targeting_mode == "AMP_FOCUSED":
-        cat_weight_map = {"Dual AMP+ACP": 0.95, "AMP": 1.0, "ACP": 0.45, "Hemolytic/Toxic": -0.75}
-        target_charge, charge_span, target_hr = 5.8, 4.8, 0.44
-    elif targeting_mode == "ACP_FOCUSED":
-        cat_weight_map = {"Dual AMP+ACP": 0.95, "ACP": 1.0, "AMP": 0.45, "Hemolytic/Toxic": -0.75}
-        target_charge, charge_span, target_hr = 6.8, 4.5, 0.45
-    else:
-        cat_weight_map = {"Dual AMP+ACP": 1.0, "ACP": 0.85, "AMP": 0.70, "Hemolytic/Toxic": -0.70}
-        target_charge, charge_span, target_hr = 6.5, 5.0, 0.45
+    cat_weight_map, target_charge, charge_span, target_hr = _som_target_profile(targeting_mode)
 
     for idx, vec_s in enumerate(db_scaled):
-        bmu = _get_bmu(vec_s)
+        bmu = get_bmu(vec_s)
         occupancy_grid[bmu[0], bmu[1]] += 1
         row_db = db_df.iloc[idx]
-        cat = str(row_db["activity_category"])
-        ev_score = cat_weight_map.get(cat, 0.5)
-        mic = _safe_float(row_db.get("reported_mic_um"))
-        ic50 = _safe_float(row_db.get("reported_ic50_um"))
-        hc50 = _safe_float(row_db.get("reported_hc50_um"))
-        if mic is not None and mic <= 10.0:
-            ev_score += 0.15
-        if ic50 is not None and ic50 <= 15.0:
-            ev_score += 0.15
-        if hc50 is not None:
-            if hc50 >= 120.0:
-                ev_score += 0.15
-            elif hc50 < 60.0:
-                ev_score -= 0.35
-        cat_score_accum[bmu[0], bmu[1]] += float(np.clip(ev_score, -1.0, 1.3))
+        cat_score_accum[bmu[0], bmu[1]] += _score_som_evidence_row(row_db, cat_weight_map)
         node_peptides[bmu].append(str(row_db["name"]))
 
     pool_bmus: List[Dict[str, Any]] = []
     for rec in pool_records:
         flat = rec.to_flat_dict()
         vec = np.array([[float(flat.get(f, 0.0)) for f in features]], dtype=float)
-        bmu = _get_bmu(scaler.transform(vec)[0])
+        bmu = get_bmu(scaler.transform(vec)[0])
         pool_bmus.append(
             {
                 "id": rec.id,
@@ -435,70 +513,21 @@ def compute_som_grid_analysis(
         )
 
     weights_real = scaler.inverse_transform(weights_scaled.reshape(-1, len(features))).reshape(nx, ny, len(features))
-    potential_grid = np.zeros((nx, ny), dtype=float)
-    hotspots: List[UnexploredHotspot] = []
     sparse_db_warning = len(db_df) < (nx * ny * 3)
-
-    for ix in range(nx):
-        for iy in range(ny):
-            real_vec = weights_real[ix, iy]
-            desc_map = {features[i]: round(float(real_vec[i]), 3) for i in range(len(features))}
-
-            charge = desc_map.get("net_charge_ph7_4", 6.0)
-            mu_h = desc_map.get("mu_h", 0.60)
-            hr = desc_map.get("hydrophobic_ratio", 0.45)
-            aliph = desc_map.get("aliphatic_index", 95.0)
-            boman = desc_map.get("boman_index", 0.3)
-
-            charge_score = max(0.0, 1.0 - abs(charge - target_charge) / charge_span)
-            muh_score = min(1.0, max(0.0, (mu_h - 0.25) / 0.50))
-            hr_score = max(0.0, 1.0 - abs(hr - target_hr) / 0.24)
-            intrinsic_potential = 0.38 * charge_score + 0.34 * muh_score + 0.28 * hr_score
-
-            neighbor_bonus = 0.0
-            n_count = 0
-            nearest_names: List[str] = []
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    nix, niy = ix + dx, iy + dy
-                    if 0 <= nix < nx and 0 <= niy < ny:
-                        occ = occupancy_grid[nix, niy]
-                        if occ > 0:
-                            neighbor_bonus += cat_score_accum[nix, niy] / occ
-                            n_count += 1
-                            nearest_names.extend(node_peptides[(nix, niy)][:2])
-
-            if n_count > 0:
-                neighbor_bonus = neighbor_bonus / n_count
-
-            combined_pot = float(
-                np.clip(0.55 * intrinsic_potential + 0.45 * max(0.0, neighbor_bonus), 0.0, 1.0)
-            )
-            potential_grid[ix, iy] = round(combined_pot, 3)
-
-            occ_here = int(occupancy_grid[ix, iy])
-            if occ_here <= 1 and n_count >= 1 and combined_pot >= 0.52 and 3.0 <= charge <= 10.0 and mu_h >= 0.42:
-                caveat = " [Nota: DB pequeña — validar contra vecindario]" if sparse_db_warning else ""
-                rationale = (
-                    f"Neurona SOM ({ix},{iy}) subexplorada (ocupación={occ_here}, vecinos={n_count}) "
-                    f"[{targeting_mode}]: Carga~{charge:+.2f}, μH~{mu_h:.2f}, HR~{hr:.2f}, "
-                    f"Alifático~{aliph:.1f}, Boman~{boman:.2f}.{caveat}"
-                )
-                hotspots.append(
-                    UnexploredHotspot(
-                        hotspot_id=f"HS-{ix}{iy}",
-                        som_node=(ix, iy),
-                        proj_x=float(ix),
-                        proj_y=float(iy),
-                        occupancy_count=occ_here,
-                        potential_score=round(combined_pot, 3),
-                        target_descriptors=desc_map,
-                        nearest_known_peptides=list(dict.fromkeys(nearest_names))[:4],
-                        rationale=rationale,
-                    )
-                )
-
-    hotspots.sort(key=lambda h: (-h.potential_score, h.occupancy_count))
+    potential_grid, hotspots = _compute_som_hotspots(
+        weights_real,
+        occupancy_grid,
+        cat_score_accum,
+        node_peptides,
+        features,
+        nx,
+        ny,
+        target_charge,
+        charge_span,
+        target_hr,
+        targeting_mode,
+        sparse_db_warning,
+    )
 
     return {
         "grid_size": grid_size,
@@ -508,7 +537,7 @@ def compute_som_grid_analysis(
         "weights_real": weights_real,
         "node_peptides": node_peptides,
         "pool_bmus": pool_bmus,
-        "hotspots": hotspots[:8],
+        "hotspots": hotspots,
         "sparse_db_warning": sparse_db_warning,
         "targeting_mode": targeting_mode,
     }
@@ -557,103 +586,79 @@ def _compute_experimental_evidence_weight(
     return float(np.clip(score, -1.0, 1.35))
 
 
-def compute_kde_embedding_hotspots(
+def _prepare_kde_feature_matrices(
     db_df: pd.DataFrame,
-    pool_records: Sequence[PeptideRecord],
-    method: str = "umap",
-    feature_cols: Optional[Sequence[str]] = None,
-    use_plm_embeddings: bool = False,
-    engine: Optional[Any] = None,
-    targeting_mode: str = "MIXED_DUAL",
-    grid_resolution: int = 32,
-    min_neighbors: int = 3,
-    max_hotspots: int = 8,
-    random_state: int = 42,
-    max_db_points: int = 1500,
-) -> Dict[str, Any]:
-    """Estimación continua KDE + Convex Hull (AD) sobre proyección UMAP/PCA."""
-    db_df = _stratified_subsample_vault_df(db_df, max_rows=max_db_points, random_state=random_state)
-    features = [c for c in (feature_cols or DEFAULT_KNN_FEATURES) if c in db_df.columns]
-    if len(features) < 2:
-        features = ["net_charge_ph7_4", "mu_h", "hydrophobic_ratio", "aliphatic_index"]
-
-    if db_df.empty or len(db_df) < 4:
-        return {
-            "proj_df": pd.DataFrame(),
-            "method_label": "Sin datos suficientes (n < 4)",
-            "grid_x": np.array([]),
-            "grid_y": np.array([]),
-            "density_grid": np.array([[]]),
-            "potential_grid": np.array([[]]),
-            "hull_mask": np.array([[]], dtype=bool),
-            "hull_xy": np.empty((0, 2)),
-            "hotspots": [],
-            "features": features,
-            "targeting_mode": targeting_mode,
-            "used_plm": False,
-        }
-
-    db_phys = db_df[features].fillna(0.0).to_numpy(dtype=float)
-    pool_valid = [r for r in pool_records if r.canonical_sequence]
+    pool_valid: Sequence[PeptideRecord],
+    features: Sequence[str],
+    use_plm_embeddings: bool,
+    engine: Optional[Any],
+    random_state: int,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, str]:
+    db_phys = db_df[list(features)].fillna(0.0).to_numpy(dtype=float)
     if pool_valid:
         pool_flats = [r.to_flat_dict() for r in pool_valid]
-        pool_phys = np.array(
-            [[float(fl.get(f, 0.0)) for f in features] for fl in pool_flats], dtype=float
-        )
+        pool_phys = np.array([[float(fl.get(f, 0.0)) for f in features] for fl in pool_flats], dtype=float)
     else:
         pool_phys = np.empty((0, len(features)), dtype=float)
 
-    used_plm = False
-    plm_label = ""
-    db_mat = db_phys
-    pool_mat = pool_phys
+    if not use_plm_embeddings:
+        return db_phys, db_phys, pool_phys, False, ""
 
-    if use_plm_embeddings:
-        try:
-            from src.embeddings_plm import get_default_plm_engine
+    try:
+        from src.embeddings_plm import get_default_plm_engine
 
-            plm_eng = engine or get_default_plm_engine()
-            db_seqs = [str(s) for s in db_df["sequence"].tolist()]
-            db_emb, backend_lbl = plm_eng.embed_sequences(db_seqs)
-            n_pca_plm = max(2, min(16, db_emb.shape[0] - 2, db_emb.shape[1]))
-            plm_pca = PCA(n_components=n_pca_plm, random_state=random_state)
-            db_emb_red = plm_pca.fit_transform(db_emb)
-            db_mat = np.hstack([db_phys, db_emb_red])
-            if pool_valid:
-                pool_emb, _ = plm_eng.embed_sequences([r.canonical_sequence for r in pool_valid])
-                pool_mat = np.hstack([pool_phys, plm_pca.transform(pool_emb)])
-            else:
-                pool_mat = np.empty((0, db_mat.shape[1]), dtype=float)
-            used_plm = True
-            plm_label = f" + {backend_lbl}"
-        except Exception:
-            logger.debug("PLM embeddings unavailable for KDE hotspots; using physchem only", exc_info=True)
-            used_plm = False
-            db_mat = db_phys
-            pool_mat = pool_phys
+        plm_eng = engine or get_default_plm_engine()
+        db_emb, backend_lbl = plm_eng.embed_sequences([str(s) for s in db_df["sequence"].tolist()])
+        n_pca_plm = max(2, min(16, db_emb.shape[0] - 2, db_emb.shape[1]))
+        plm_pca = PCA(n_components=n_pca_plm, random_state=random_state)
+        db_mat = np.hstack([db_phys, plm_pca.fit_transform(db_emb)])
+        if pool_valid:
+            pool_emb, _ = plm_eng.embed_sequences([r.canonical_sequence for r in pool_valid])
+            pool_mat = np.hstack([pool_phys, plm_pca.transform(pool_emb)])
+        else:
+            pool_mat = np.empty((0, db_mat.shape[1]), dtype=float)
+        return db_phys, db_mat, pool_mat, True, f" + {backend_lbl}"
+    except Exception:
+        logger.debug("PLM embeddings unavailable for KDE hotspots; using physchem only", exc_info=True)
+        return db_phys, db_phys, pool_phys, False, ""
 
+
+def _project_kde_2d_coords(
+    db_mat: np.ndarray,
+    pool_mat: np.ndarray,
+    method: str,
+    plm_label: str,
+    random_state: int,
+) -> Tuple[np.ndarray, np.ndarray, str]:
     scaler = StandardScaler()
     db_scaled = scaler.fit_transform(db_mat)
     pool_scaled = scaler.transform(pool_mat) if len(pool_mat) > 0 else np.empty((0, db_scaled.shape[1]))
 
-    req_method = method.strip().lower()
-    if req_method == "umap" and HAS_UMAP and umap is not None and len(db_scaled) >= 8:
-        n_neighbors = min(15, max(4, len(db_scaled) // 4))
+    if method.strip().lower() == "umap" and HAS_UMAP and umap is not None and len(db_scaled) >= 8:
         reducer = _create_umap_reducer(
-            n_neighbors=n_neighbors,
+            n_neighbors=min(15, max(4, len(db_scaled) // 4)),
             min_dist=0.22,
             random_state=random_state,
         )
         db_coords = reducer.fit_transform(db_scaled)
         pool_coords = reducer.transform(pool_scaled) if len(pool_scaled) > 0 else np.empty((0, 2))
-        method_label = f"UMAP DB-fit{plm_label} + KDE/ConvexHull"
-    else:
-        pca2 = PCA(n_components=2, random_state=random_state)
-        db_coords = pca2.fit_transform(db_scaled)
-        pool_coords = pca2.transform(pool_scaled) if len(pool_scaled) > 0 else np.empty((0, 2))
-        var_pct = float(np.sum(pca2.explained_variance_ratio_) * 100.0)
-        method_label = f"PCA DB-fit ({var_pct:.1f}% var){plm_label} + KDE/ConvexHull"
+        return db_coords, pool_coords, f"UMAP DB-fit{plm_label} + KDE/ConvexHull"
 
+    pca2 = PCA(n_components=2, random_state=random_state)
+    db_coords = pca2.fit_transform(db_scaled)
+    pool_coords = pca2.transform(pool_scaled) if len(pool_scaled) > 0 else np.empty((0, 2))
+    var_pct = float(np.sum(pca2.explained_variance_ratio_) * 100.0)
+    return db_coords, pool_coords, f"PCA DB-fit ({var_pct:.1f}% var){plm_label} + KDE/ConvexHull"
+
+
+def _build_kde_proj_df(
+    db_df: pd.DataFrame,
+    pool_valid: Sequence[PeptideRecord],
+    features: Sequence[str],
+    db_coords: np.ndarray,
+    pool_coords: np.ndarray,
+    targeting_mode: str,
+) -> Tuple[pd.DataFrame, np.ndarray]:
     db_rows: List[Dict[str, Any]] = []
     ev_weights = np.zeros(len(db_df), dtype=float)
     for idx, (_, row) in enumerate(db_df.iterrows()):
@@ -693,13 +698,116 @@ def compute_kde_embedding_hotspots(
         for col in features:
             entry[col] = float(fl.get(col, 0.0))
         pool_rows.append(entry)
+    return pd.DataFrame(db_rows + pool_rows), ev_weights
 
-    proj_df = pd.DataFrame(db_rows + pool_rows)
+
+def _select_kde_hotspots_from_candidates(
+    candidates: Sequence[Tuple[float, int, np.ndarray, np.ndarray]],
+    grid_pts: np.ndarray,
+    db_phys: np.ndarray,
+    db_df: pd.DataFrame,
+    features: Sequence[str],
+    dens_flat: np.ndarray,
+    support_radius: float,
+    median_knn_dist: float,
+    res: int,
+    max_hotspots: int,
+    targeting_mode: str,
+) -> List[UnexploredHotspot]:
+    min_sep = max(0.20, 0.65 * median_knn_dist)
+    selected_coords: List[np.ndarray] = []
+    hotspots: List[UnexploredHotspot] = []
+    db_names_arr = db_df["name"].astype(str).tolist()
+
+    for pot, gi, dists, idxs in candidates:
+        pt = grid_pts[gi]
+        if any(float(np.linalg.norm(pt - prev)) < min_sep for prev in selected_coords):
+            continue
+        w_idw = 1.0 / (dists + 1e-3)
+        w_idw = w_idw / float(np.sum(w_idw))
+        interp_vec = np.sum(w_idw[:, None] * db_phys[idxs], axis=0)
+        desc_map = {features[j]: round(float(interp_vec[j]), 3) for j in range(len(features))}
+
+        charge = desc_map.get("net_charge_ph7_4", 6.0)
+        mu_h = desc_map.get("mu_h", 0.60)
+        if not (2.0 <= charge <= 11.0 and mu_h >= 0.32):
+            continue
+
+        selected_coords.append(pt)
+        nearest_names = [db_names_arr[int(k)] for k in idxs[:4]]
+        row_g, col_g = divmod(gi, res)
+        hotspots.append(
+            UnexploredHotspot(
+                hotspot_id=f"KDE-{len(hotspots) + 1:02d}",
+                som_node=(int(col_g), int(row_g)),
+                proj_x=round(float(pt[0]), 3),
+                proj_y=round(float(pt[1]), 3),
+                occupancy_count=0,
+                potential_score=round(float(pot), 3),
+                target_descriptors=desc_map,
+                nearest_known_peptides=list(dict.fromkeys(nearest_names))[:4],
+                rationale=(
+                    f"Bolsillo KDE dentro del Convex Hull (densidad={float(dens_flat[gi]):.2f}, "
+                    f"soporte AD={int(np.sum(dists <= support_radius))} vecinos reales) "
+                    f"[{targeting_mode}]: Carga~{charge:+.2f}, μH~{mu_h:.2f}, HR~{desc_map.get('hydrophobic_ratio', 0.45):.2f}, "
+                    f"Alifático~{desc_map.get('aliphatic_index', 95.0):.1f}, Boman~{desc_map.get('boman_index', 0.30):.2f}."
+                ),
+            )
+        )
+        if len(hotspots) >= max_hotspots:
+            break
+    return hotspots
+
+
+def compute_kde_embedding_hotspots(
+    db_df: pd.DataFrame,
+    pool_records: Sequence[PeptideRecord],
+    method: str = "umap",
+    feature_cols: Optional[Sequence[str]] = None,
+    use_plm_embeddings: bool = False,
+    engine: Optional[Any] = None,
+    targeting_mode: str = "MIXED_DUAL",
+    grid_resolution: int = 32,
+    min_neighbors: int = 3,
+    max_hotspots: int = 8,
+    random_state: int = 42,
+    max_db_points: int = 1500,
+) -> Dict[str, Any]:
+    """Estimación continua KDE + Convex Hull (AD) sobre proyección UMAP/PCA."""
+    db_df = _stratified_subsample_vault_df(db_df, max_rows=max_db_points, random_state=random_state)
+    features = [c for c in (feature_cols or DEFAULT_KNN_FEATURES) if c in db_df.columns]
+    if len(features) < 2:
+        features = ["net_charge_ph7_4", "mu_h", "hydrophobic_ratio", "aliphatic_index"]
+
+    if db_df.empty or len(db_df) < 4:
+        return {
+            "proj_df": pd.DataFrame(),
+            "method_label": "Sin datos suficientes (n < 4)",
+            "grid_x": np.array([]),
+            "grid_y": np.array([]),
+            "density_grid": np.array([[]]),
+            "potential_grid": np.array([[]]),
+            "hull_mask": np.array([[]], dtype=bool),
+            "hull_xy": np.empty((0, 2)),
+            "hotspots": [],
+            "features": features,
+            "targeting_mode": targeting_mode,
+            "used_plm": False,
+        }
+
+    pool_valid = [r for r in pool_records if r.canonical_sequence]
+    db_phys, db_mat, pool_mat, used_plm, plm_label = _prepare_kde_feature_matrices(
+        db_df, pool_valid, features, use_plm_embeddings, engine, random_state
+    )
+    db_coords, pool_coords, method_label = _project_kde_2d_coords(
+        db_mat, pool_mat, method, plm_label, random_state
+    )
+    proj_df, ev_weights = _build_kde_proj_df(
+        db_df, pool_valid, features, db_coords, pool_coords, targeting_mode
+    )
 
     pts_2d = np.asarray(db_coords, dtype=float)
-    rng = np.random.default_rng(random_state)
-    pts_jitter = pts_2d + rng.normal(0.0, 1e-6, size=pts_2d.shape)
-
+    pts_jitter = pts_2d + np.random.default_rng(random_state).normal(0.0, 1e-6, size=pts_2d.shape)
     hull_xy = np.empty((0, 2), dtype=float)
     delaunay: Optional[Delaunay] = None
     try:
@@ -709,24 +817,18 @@ def compute_kde_embedding_hotspots(
         delaunay = Delaunay(pts_jitter[hull.vertices])
     except Exception:
         logger.debug("ConvexHull failed on 2D projection; skipping AD boundary", exc_info=True)
-        delaunay = None
-
-    x_min, x_max = float(pts_2d[:, 0].min()), float(pts_2d[:, 0].max())
-    y_min, y_max = float(pts_2d[:, 1].min()), float(pts_2d[:, 1].max())
-    pad_x = max(0.15, 0.08 * (x_max - x_min))
-    pad_y = max(0.15, 0.08 * (y_max - y_min))
 
     res = max(12, int(grid_resolution))
-    gx = np.linspace(x_min - pad_x, x_max + pad_x, res)
-    gy = np.linspace(y_min - pad_y, y_max + pad_y, res)
+    pad_x = max(0.15, 0.08 * float(pts_2d[:, 0].max() - pts_2d[:, 0].min()))
+    pad_y = max(0.15, 0.08 * float(pts_2d[:, 1].max() - pts_2d[:, 1].min()))
+    gx = np.linspace(float(pts_2d[:, 0].min()) - pad_x, float(pts_2d[:, 0].max()) + pad_x, res)
+    gy = np.linspace(float(pts_2d[:, 1].min()) - pad_y, float(pts_2d[:, 1].max()) + pad_y, res)
     xx, yy = np.meshgrid(gx, gy)
     grid_pts = np.column_stack([xx.ravel(), yy.ravel()])
-
     in_hull = (delaunay.find_simplex(grid_pts) >= 0).reshape(xx.shape) if delaunay is not None else np.ones(xx.shape, dtype=bool)
 
     try:
-        kde = gaussian_kde(pts_jitter.T)
-        raw_dens = kde(grid_pts.T).reshape(xx.shape)
+        raw_dens = gaussian_kde(pts_jitter.T)(grid_pts.T).reshape(xx.shape)
     except Exception:
         logger.debug("Gaussian KDE failed; using zero density grid", exc_info=True)
         raw_dens = np.zeros(xx.shape, dtype=float)
@@ -736,9 +838,7 @@ def compute_kde_embedding_hotspots(
     density_norm = np.clip(raw_dens / d_max, 0.0, 1.0)
 
     k_eff = min(max(3, int(min_neighbors)), len(pts_2d))
-    nn_2d = NearestNeighbors(n_neighbors=min(max(5, k_eff + 1), len(pts_2d)), metric="euclidean")
-    nn_2d.fit(pts_2d)
-
+    nn_2d = NearestNeighbors(n_neighbors=min(max(5, k_eff + 1), len(pts_2d)), metric="euclidean").fit(pts_2d)
     db_self_d, _ = nn_2d.kneighbors(pts_2d, n_neighbors=min(k_eff + 1, len(pts_2d)))
     median_knn_dist = float(np.median(db_self_d[:, -1])) if db_self_d.shape[1] > 1 else 1.0
     support_radius = max(0.25, 2.25 * median_knn_dist)
@@ -746,87 +846,32 @@ def compute_kde_embedding_hotspots(
     grid_dists, grid_idxs = nn_2d.kneighbors(grid_pts, n_neighbors=min(max(5, k_eff), len(pts_2d)))
     potential_flat = np.full(grid_pts.shape[0], np.nan, dtype=float)
     candidates: List[Tuple[float, int, np.ndarray, np.ndarray]] = []
-
-    in_hull_flat = in_hull.ravel()
-    dens_flat = density_norm.ravel()
+    in_hull_flat, dens_flat = in_hull.ravel(), density_norm.ravel()
 
     for gi in range(grid_pts.shape[0]):
         if not in_hull_flat[gi]:
             continue
-        dists = grid_dists[gi]
-        idxs = grid_idxs[gi]
+        dists, idxs = grid_dists[gi], grid_idxs[gi]
         if int(np.sum(dists <= support_radius)) < min_neighbors:
             potential_flat[gi] = 0.0
             continue
-
         w_idw = 1.0 / (dists + 1e-3)
-        w_idw = w_idw / float(np.sum(w_idw))
+        w_idw /= float(np.sum(w_idw))
         local_ev = float(np.sum(w_idw * ev_weights[idxs]))
         ev_norm = float(np.clip((local_ev + 0.4) / 1.6, 0.0, 1.0))
-
         min_d_ratio = float(min(1.0, dists[0] / max(0.15, 0.55 * median_knn_dist)))
         sparsity = float(np.clip(1.0 - dens_flat[gi], 0.0, 1.0))
-        pot = float(np.clip((0.40 * sparsity + 0.15 * min_d_ratio + 0.45 * ev_norm), 0.0, 1.0))
+        pot = float(np.clip(0.40 * sparsity + 0.15 * min_d_ratio + 0.45 * ev_norm, 0.0, 1.0))
         if local_ev <= 0.15:
             pot *= 0.35
         potential_flat[gi] = round(pot, 4)
-
         if pot >= 0.50 and dens_flat[gi] <= 0.65 and dists[0] >= 0.18 * median_knn_dist:
             candidates.append((pot, gi, dists, idxs))
 
-    potential_grid = potential_flat.reshape(xx.shape)
-
     candidates.sort(key=lambda t: -t[0])
-    min_sep = max(0.20, 0.65 * median_knn_dist)
-    selected_coords: List[np.ndarray] = []
-    hotspots: List[UnexploredHotspot] = []
-
-    db_names_arr = db_df["name"].astype(str).tolist()
-    for pot, gi, dists, idxs in candidates:
-        pt = grid_pts[gi]
-        if any(float(np.linalg.norm(pt - prev)) < min_sep for prev in selected_coords):
-            continue
-
-        w_idw = 1.0 / (dists + 1e-3)
-        w_idw = w_idw / float(np.sum(w_idw))
-        interp_vec = np.sum(w_idw[:, None] * db_phys[idxs], axis=0)
-        desc_map = {features[j]: round(float(interp_vec[j]), 3) for j in range(len(features))}
-
-        charge = desc_map.get("net_charge_ph7_4", 6.0)
-        mu_h = desc_map.get("mu_h", 0.60)
-        hr = desc_map.get("hydrophobic_ratio", 0.45)
-        aliph = desc_map.get("aliphatic_index", 95.0)
-        boman = desc_map.get("boman_index", 0.30)
-
-        if not (2.0 <= charge <= 11.0 and mu_h >= 0.32):
-            continue
-
-        nearest_names = [db_names_arr[int(k)] for k in idxs[:4]]
-        n_supp = int(np.sum(dists <= support_radius))
-        local_dens = float(dens_flat[gi])
-
-        selected_coords.append(pt)
-        hs_idx = len(hotspots) + 1
-        row_g, col_g = divmod(gi, res)
-        hotspots.append(
-            UnexploredHotspot(
-                hotspot_id=f"KDE-{hs_idx:02d}",
-                som_node=(int(col_g), int(row_g)),
-                proj_x=round(float(pt[0]), 3),
-                proj_y=round(float(pt[1]), 3),
-                occupancy_count=0,
-                potential_score=round(float(pot), 3),
-                target_descriptors=desc_map,
-                nearest_known_peptides=list(dict.fromkeys(nearest_names))[:4],
-                rationale=(
-                    f"Bolsillo KDE dentro del Convex Hull (densidad={local_dens:.2f}, soporte AD={n_supp} vecinos reales) "
-                    f"[{targeting_mode}]: Carga~{charge:+.2f}, μH~{mu_h:.2f}, HR~{hr:.2f}, "
-                    f"Alifático~{aliph:.1f}, Boman~{boman:.2f}."
-                ),
-            )
-        )
-        if len(hotspots) >= max_hotspots:
-            break
+    hotspots = _select_kde_hotspots_from_candidates(
+        candidates, grid_pts, db_phys, db_df, features, dens_flat, support_radius, median_knn_dist, res, max_hotspots, targeting_mode
+    )
 
     return {
         "proj_df": proj_df,
@@ -834,7 +879,7 @@ def compute_kde_embedding_hotspots(
         "grid_x": gx,
         "grid_y": gy,
         "density_grid": np.where(in_hull, np.round(density_norm, 4), np.nan),
-        "potential_grid": potential_grid,
+        "potential_grid": potential_flat.reshape(xx.shape),
         "hull_mask": in_hull,
         "hull_xy": hull_xy,
         "hotspots": hotspots,

@@ -394,6 +394,26 @@ def render_destructive_action_dialog() -> None:
             st.rerun()
 
 
+_SESSION_DEFAULT_FACTORIES: Dict[str, Any] = {
+    "project_name": lambda: "Proyecto_Demo_CAD_Peptides",
+    "vault_version": lambda: 0,
+    "infill_target_point": lambda: None,
+    "infill_target_version": lambda: 0,
+    "selected_peptide_ids": list,
+    "active_generations": dict,
+    "p4_motor_a_results": lambda: None,
+    "p4_motor_b_results": lambda: None,
+    "p4_cross_cache": dict,
+    "mod3_topology_cache": dict,
+    "mod3_last_knn_hits": list,
+    "prepared_session_json_bytes": lambda: None,
+    "prepared_global_report": lambda: None,
+    "p5_structure_3d_reports": dict,
+    "p5_al_candidates": lambda: None,
+    "p5_bo_result": lambda: None,
+}
+
+
 def init_session_state() -> None:
     """Inicializa el pool activo, bóveda analítica, selección sincronizada y controles de sesión."""
     if "monomer_dict" not in st.session_state:
@@ -406,8 +426,6 @@ def init_session_state() -> None:
             min_hc50_um=120.0,
             targeting_mode="MIXED_DUAL",
         )
-    if "project_name" not in st.session_state:
-        st.session_state["project_name"] = "Proyecto_Demo_CAD_Peptides"
     if not st.session_state.get("pool_initialized", False):
         st.session_state["peptide_pool"] = get_reference_control_records(
             monomer_dict=st.session_state["monomer_dict"]
@@ -417,36 +435,9 @@ def init_session_state() -> None:
         st.session_state["peptide_pool"] = []
     if "vault_db" not in st.session_state:
         st.session_state["vault_db"] = get_cached_vault_db()
-    if "vault_version" not in st.session_state:
-        st.session_state["vault_version"] = 0
-    if "infill_target_point" not in st.session_state:
-        st.session_state["infill_target_point"] = None
-    if "infill_target_version" not in st.session_state:
-        st.session_state["infill_target_version"] = 0
-    if "selected_peptide_ids" not in st.session_state:
-        st.session_state["selected_peptide_ids"] = []
-    if "active_generations" not in st.session_state:
-        st.session_state["active_generations"] = {}
-    if "p4_motor_a_results" not in st.session_state:
-        st.session_state["p4_motor_a_results"] = None
-    if "p4_motor_b_results" not in st.session_state:
-        st.session_state["p4_motor_b_results"] = None
-    if "p4_cross_cache" not in st.session_state:
-        st.session_state["p4_cross_cache"] = {}
-    if "mod3_topology_cache" not in st.session_state:
-        st.session_state["mod3_topology_cache"] = {}
-    if "mod3_last_knn_hits" not in st.session_state:
-        st.session_state["mod3_last_knn_hits"] = []
-    if "prepared_session_json_bytes" not in st.session_state:
-        st.session_state["prepared_session_json_bytes"] = None
-    if "prepared_global_report" not in st.session_state:
-        st.session_state["prepared_global_report"] = None
-    if "p5_structure_3d_reports" not in st.session_state:
-        st.session_state["p5_structure_3d_reports"] = {}
-    if "p5_al_candidates" not in st.session_state:
-        st.session_state["p5_al_candidates"] = None
-    if "p5_bo_result" not in st.session_state:
-        st.session_state["p5_bo_result"] = None
+    for key, factory in _SESSION_DEFAULT_FACTORIES.items():
+        if key not in st.session_state:
+            st.session_state[key] = factory()
 
 
 def get_active_context() -> Tuple[Dict[str, dict], List[PeptideRecord], List[PeptideRecord], PeptideVaultDB, List[str]]:

@@ -38,40 +38,17 @@ from src.session_manager import sanitize_session_name, serialize_session_state
 logger = logging.getLogger(__name__)
 
 
-def build_global_report_bundle(
-    project_name: str,
+def _collect_png_assets(
     records: Sequence[PeptideRecord],
     filter_cfg: FilterConfig,
-    active_generations: Optional[Dict[str, bool]] = None,
-    selected_ids: Optional[Sequence[str]] = None,
-    infill_target_point: Optional[Dict[str, float]] = None,
-    topology_cache: Optional[Dict[str, Any]] = None,
-    knn_hits: Optional[Sequence[NeighborHit]] = None,
-    motor_a_state: Optional[Dict[str, Any]] = None,
-    motor_b_state: Optional[Dict[str, Any]] = None,
-    structure_reports: Optional[Dict[str, Any]] = None,
-    al_candidates: Optional[Sequence[Any]] = None,
-    wetlab_summary_df: Optional[pd.DataFrame] = None,
-    msa_result: Optional[Any] = None,
-    include_interactive_html: bool = True,
-    include_panel_html: bool = True,
-) -> Tuple[bytes, bytes, Dict[str, Any]]:
-    """Construye simultáneamente informe PDF, paquete reproducible ZIP y manifiesto."""
-    if not records:
-        raise ValueError("No hay péptidos seleccionados para generar el reporte global.")
-
-    safe_proj = sanitize_session_name(project_name or "CAD_Peptides_Proyecto")
-    ts_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    rec_ids = {r.id for r in records}
-    rel_3d = {
-        rid: rep
-        for rid, rep in (structure_reports or {}).items()
-        if rid in rec_ids
+    selected_ids: Optional[Sequence[str]],
+    topology_cache: Optional[Dict[str, Any]],
+    rel_3d: Dict[str, Any],
+) -> Tuple[Dict[str, bytes], List[PeptideRecord]]:
+    png_assets: Dict[str, bytes] = {
+        "m1_chemical_space_2d.png": render_chemical_space_png(records, selected_ids=selected_ids),
+        "m2_viability_quadrants.png": render_viability_quadrants_png(records, filter_cfg, selected_ids=selected_ids),
     }
-
-    png_assets: Dict[str, bytes] = {}
-    png_assets["m1_chemical_space_2d.png"] = render_chemical_space_png(records, selected_ids=selected_ids)
-    png_assets["m2_viability_quadrants.png"] = render_viability_quadrants_png(records, filter_cfg, selected_ids=selected_ids)
 
     sel_set = set(selected_ids or [])
     wheel_order = [r for r in records if r.id in sel_set] + [r for r in records if r.id not in sel_set]
@@ -97,6 +74,142 @@ def build_global_report_bundle(
         p3d_png = render_structure_3d_png(rep)
         if p3d_png:
             png_assets[f"p5_3d_{_safe_filename(rep.peptide_name, rid)}.png"] = p3d_png
+
+    return png_assets, wheel_order
+
+
+def _append_interactive_html_to_zip(
+    add_fn: Any,
+    records: Sequence[PeptideRecord],
+    wheel_order: Sequence[PeptideRecord],
+    filter_cfg: FilterConfig,
+    selected_ids: Optional[Sequence[str]],
+    topology_cache: Optional[Dict[str, Any]],
+    al_candidates: Optional[Sequence[Any]],
+    rel_3d: Dict[str, Any],
+    plotly_ref: Any,
+) -> None:
+    chart_specs = [
+        ("graficos_interactivos_html/m1_espacio_quimico_2d.html", lambda: plot_chemical_space_2d(records, selected_ids=selected_ids)),
+        ("graficos_interactivos_html/m2_cuadrantes_viabilidad.html", lambda: plot_viability_quadrants(records, filter_cfg=filter_cfg, selected_ids=selected_ids)),
+        ("graficos_interactivos_html/m2_radar_multiobjetivo.html", lambda: plot_multiobjective_radar(records[:8])),
+    ]
+    for arc_name, builder in chart_specs:
+        try:
+            add_fn(arc_name, builder().to_html(include_plotlyjs=plotly_ref))
+        except Exception:
+            logger.debug("Skipping %s HTML export", arc_name, exc_info=True)
+
+    for rec in wheel_order[:6]:
+        if rec.helical.wheel_points:
+            try:
+                add_fn(
+                    f"graficos_interactivos_html/m1_rueda_{_safe_filename(rec.name, rec.id)}.html",
+                    plot_helical_wheel(rec).to_html(include_plotlyjs=plotly_ref),
+                )
+            except Exception:
+                logger.debug("Skipping helical wheel HTML for %s", rec.name, exc_info=True)
+
+    if topology_cache and topology_cache.get("kde_res"):
+        try:
+            from src.database_mod3 import plot_kde_chemical_space_hotspots
+
+            fkde = plot_kde_chemical_space_hotspots(topology_cache["kde_res"], selected_ids=selected_ids)
+            add_fn("graficos_interactivos_html/m3_topologia_kde_hull.html", fkde.to_html(include_plotlyjs=plotly_ref))
+        except Exception:
+            logger.debug("Skipping KDE topology HTML export", exc_info=True)
+
+    if al_candidates:
+        try:
+            from src.active_learning import plot_active_learning_pareto
+
+            add_fn(
+                "graficos_interactivos_html/p5_active_learning_pareto.html",
+                plot_active_learning_pareto(al_candidates).to_html(include_plotlyjs=plotly_ref),
+            )
+        except Exception:
+            logger.debug("Skipping active learning HTML export", exc_info=True)
+
+    for rid, rep in rel_3d.items():
+        try:
+            from src.structure_3d import plot_structure_3d_plotly
+
+            f3d = plot_structure_3d_plotly(rep, color_by="hydrophobicity")
+            add_fn(
+                f"graficos_interactivos_html/p5_estructura_3d_{_safe_filename(rep.peptide_name, rid)}.html",
+                f3d.to_html(include_plotlyjs=plotly_ref),
+            )
+        except Exception:
+            logger.debug("Skipping 3D structure HTML export for %s", rep.peptide_name, exc_info=True)
+
+
+def _append_msa_and_3d_artifacts(
+    add_fn: Any,
+    rel_3d: Dict[str, Any],
+    msa_result: Optional[Any],
+) -> bool:
+    if rel_3d:
+        summary_3d_list = []
+        for rid, rep in rel_3d.items():
+            add_fn(f"modelos_3d_pdb/{_safe_filename(rep.peptide_name, rid)}_3d.pdb", rep.pdb_text)
+            summary_3d_list.append(rep.to_summary_dict())
+        add_fn("modelos_3d_pdb/resumen_3d.json", json.dumps(summary_3d_list, indent=2, ensure_ascii=False))
+
+    has_msa = bool(msa_result is not None and getattr(msa_result, "entries", None))
+    if not has_msa:
+        return False
+    try:
+        from src.msa_alignment import render_rasmol_alignment_html
+
+        add_fn("alineamiento_msa/alineamiento_clustal.aln", str(msa_result.clustal_aln_text))
+        add_fn("alineamiento_msa/alineamiento.fasta", str(msa_result.aligned_fasta_text))
+        pim_labels = [f"{e.name} [{e.group_label}]" for e in msa_result.entries]
+        df_pim = pd.DataFrame(msa_result.identity_matrix, index=pim_labels, columns=pim_labels)
+        add_fn("alineamiento_msa/matriz_identidad_pim.csv", df_pim.to_csv())
+        add_fn(
+            "alineamiento_msa/visor_rasmol_offline.html",
+            render_rasmol_alignment_html(msa_result, mode="full", show_legend=True),
+        )
+        return True
+    except Exception:
+        logger.warning("Failed writing MSA artifacts into global report ZIP", exc_info=True)
+        return False
+
+
+def build_global_report_bundle(
+    project_name: str,
+    records: Sequence[PeptideRecord],
+    filter_cfg: FilterConfig,
+    active_generations: Optional[Dict[str, bool]] = None,
+    selected_ids: Optional[Sequence[str]] = None,
+    infill_target_point: Optional[Dict[str, float]] = None,
+    topology_cache: Optional[Dict[str, Any]] = None,
+    knn_hits: Optional[Sequence[NeighborHit]] = None,
+    motor_a_state: Optional[Dict[str, Any]] = None,
+    motor_b_state: Optional[Dict[str, Any]] = None,
+    structure_reports: Optional[Dict[str, Any]] = None,
+    al_candidates: Optional[Sequence[Any]] = None,
+    wetlab_summary_df: Optional[pd.DataFrame] = None,
+    msa_result: Optional[Any] = None,
+    include_interactive_html: bool = True,
+    include_panel_html: bool = True,
+) -> Tuple[bytes, bytes, Dict[str, Any]]:
+    """Construye simultáneamente informe PDF, paquete reproducible ZIP y manifiesto."""
+    if not records:
+        raise ValueError("No hay péptidos seleccionados para generar el reporte global.")
+
+    safe_proj = sanitize_session_name(project_name or "CAD_Peptides_Proyecto")
+    ts_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    rec_ids = {r.id for r in records}
+    rel_3d = {rid: rep for rid, rep in (structure_reports or {}).items() if rid in rec_ids}
+
+    png_assets, wheel_order = _collect_png_assets(
+        records=records,
+        filter_cfg=filter_cfg,
+        selected_ids=selected_ids,
+        topology_cache=topology_cache,
+        rel_3d=rel_3d,
+    )
 
     pdf_bytes = build_global_pdf_report(
         project_name=project_name or safe_proj,
@@ -183,93 +296,13 @@ def build_global_report_bundle(
         for fname, png_b in png_assets.items():
             _add(f"graficos_png/{fname}", png_b)
 
-        plotly_ref: Any = "../paneles_html/plotly.min.js" if include_panel_html else "cdn"
         if include_interactive_html:
-            try:
-                _add(
-                    "graficos_interactivos_html/m1_espacio_quimico_2d.html",
-                    plot_chemical_space_2d(records, selected_ids=selected_ids).to_html(include_plotlyjs=plotly_ref),
-                )
-            except Exception:
-                logger.debug("Skipping m1_espacio_quimico_2d HTML export", exc_info=True)
-            try:
-                _add(
-                    "graficos_interactivos_html/m2_cuadrantes_viabilidad.html",
-                    plot_viability_quadrants(records, filter_cfg=filter_cfg, selected_ids=selected_ids).to_html(include_plotlyjs=plotly_ref),
-                )
-            except Exception:
-                logger.debug("Skipping m2_cuadrantes_viabilidad HTML export", exc_info=True)
-            try:
-                _add(
-                    "graficos_interactivos_html/m2_radar_multiobjetivo.html",
-                    plot_multiobjective_radar(records[:8]).to_html(include_plotlyjs=plotly_ref),
-                )
-            except Exception:
-                logger.debug("Skipping m2_radar_multiobjetivo HTML export", exc_info=True)
-            for rec in wheel_order[:6]:
-                if rec.helical.wheel_points:
-                    try:
-                        _add(
-                            f"graficos_interactivos_html/m1_rueda_{_safe_filename(rec.name, rec.id)}.html",
-                            plot_helical_wheel(rec).to_html(include_plotlyjs=plotly_ref),
-                        )
-                    except Exception:
-                        logger.debug("Skipping helical wheel HTML for %s", rec.name, exc_info=True)
-            if topology_cache and topology_cache.get("kde_res"):
-                try:
-                    from src.database_mod3 import plot_kde_chemical_space_hotspots
+            plotly_ref: Any = "../paneles_html/plotly.min.js" if include_panel_html else "cdn"
+            _append_interactive_html_to_zip(
+                _add, records, wheel_order, filter_cfg, selected_ids, topology_cache, al_candidates, rel_3d, plotly_ref
+            )
 
-                    fkde = plot_kde_chemical_space_hotspots(topology_cache["kde_res"], selected_ids=selected_ids)
-                    _add("graficos_interactivos_html/m3_topologia_kde_hull.html", fkde.to_html(include_plotlyjs=plotly_ref))
-                except Exception:
-                    logger.debug("Skipping KDE topology HTML export", exc_info=True)
-            if al_candidates:
-                try:
-                    from src.active_learning import plot_active_learning_pareto
-
-                    _add(
-                        "graficos_interactivos_html/p5_active_learning_pareto.html",
-                        plot_active_learning_pareto(al_candidates).to_html(include_plotlyjs=plotly_ref),
-                    )
-                except Exception:
-                    logger.debug("Skipping active learning HTML export", exc_info=True)
-            for rid, rep in rel_3d.items():
-                try:
-                    from src.structure_3d import plot_structure_3d_plotly
-
-                    f3d = plot_structure_3d_plotly(rep, color_by="hydrophobicity")
-                    _add(
-                        f"graficos_interactivos_html/p5_estructura_3d_{_safe_filename(rep.peptide_name, rid)}.html",
-                        f3d.to_html(include_plotlyjs=plotly_ref),
-                    )
-                except Exception:
-                    logger.debug("Skipping 3D structure HTML export for %s", rep.peptide_name, exc_info=True)
-
-        if rel_3d:
-            summary_3d_list = []
-            for rid, rep in rel_3d.items():
-                pdb_fname = f"modelos_3d_pdb/{_safe_filename(rep.peptide_name, rid)}_3d.pdb"
-                _add(pdb_fname, rep.pdb_text)
-                summary_3d_list.append(rep.to_summary_dict())
-            _add("modelos_3d_pdb/resumen_3d.json", json.dumps(summary_3d_list, indent=2, ensure_ascii=False))
-
-        has_msa = bool(msa_result is not None and getattr(msa_result, "entries", None))
-        if has_msa:
-            try:
-                from src.msa_alignment import render_rasmol_alignment_html
-
-                _add("alineamiento_msa/alineamiento_clustal.aln", str(msa_result.clustal_aln_text))
-                _add("alineamiento_msa/alineamiento.fasta", str(msa_result.aligned_fasta_text))
-                pim_labels = [f"{e.name} [{e.group_label}]" for e in msa_result.entries]
-                df_pim = pd.DataFrame(msa_result.identity_matrix, index=pim_labels, columns=pim_labels)
-                _add("alineamiento_msa/matriz_identidad_pim.csv", df_pim.to_csv())
-                _add(
-                    "alineamiento_msa/visor_rasmol_offline.html",
-                    render_rasmol_alignment_html(msa_result, mode="full", show_legend=True),
-                )
-            except Exception:
-                logger.warning("Failed writing MSA artifacts into global report ZIP", exc_info=True)
-                has_msa = False
+        has_msa = _append_msa_and_3d_artifacts(_add, rel_3d, msa_result)
 
         snap_payload = serialize_session_state(
             session_name=project_name or safe_proj,

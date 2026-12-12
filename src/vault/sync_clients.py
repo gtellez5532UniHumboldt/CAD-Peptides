@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -93,6 +93,120 @@ def _format_dbaasp_sequence(card: Dict[str, Any]) -> str:
     return seq_str
 
 
+def _extract_dbaasp_um_value(
+    raw_num: Any,
+    concentration: Any,
+    mw_approx: float,
+) -> Optional[float]:
+    if raw_num is not None:
+        try:
+            fv = float(raw_num)
+            if math.isfinite(fv) and 0.0 < fv <= 5000.0:
+                return fv
+        except (TypeError, ValueError):
+            pass
+    val_um = _safe_float(concentration, mw_da=mw_approx)
+    return val_um if (val_um is not None and val_um > 0.0) else None
+
+
+def _extract_dbaasp_target_activities(
+    card: Dict[str, Any],
+    mw_approx: float,
+) -> Tuple[List[float], List[float], List[str]]:
+    mic_vals: List[float] = []
+    ic50_vals: List[float] = []
+    species_seen: List[str] = []
+
+    for act_item in card.get("targetActivities") or []:
+        if not isinstance(act_item, dict):
+            continue
+        sp = act_item.get("targetSpecies") or {}
+        sp_name = str(sp.get("name", sp) if isinstance(sp, dict) else sp).strip()
+        if sp_name and sp_name not in species_seen and len(species_seen) < 4:
+            species_seen.append(sp_name)
+        mg = act_item.get("activityMeasureGroup") or {}
+        mg_name = str(mg.get("name", "") if isinstance(mg, dict) else mg).upper()
+        mv = str(act_item.get("activityMeasureValue") or "").upper()
+        measure_txt = f"{mg_name} {mv}".strip()
+
+        val_um = _extract_dbaasp_um_value(
+            act_item.get("activity"), act_item.get("concentration"), mw_approx
+        )
+        if val_um is None:
+            continue
+
+        sp_low = sp_name.lower()
+        is_cancer_line = any(h in sp_low for h in _CANCER_TARGET_HINTS)
+        if is_cancer_line and any(k in measure_txt for k in ("IC50", "EC50", "LC50", "GI50", "LD50", "IC90")):
+            ic50_vals.append(val_um)
+        elif any(k in measure_txt for k in ("MIC", "MBC", "IC50")) and not is_cancer_line:
+            mic_vals.append(val_um)
+    return mic_vals, ic50_vals, species_seen
+
+
+def _extract_dbaasp_hemolytic_activities(
+    card: Dict[str, Any],
+    mw_approx: float,
+) -> Tuple[List[float], List[float]]:
+    hc50_vals: List[float] = []
+    cyto_fallback_hc50: List[float] = []
+    hemo_entries = (
+        card.get("hemoliticCytotoxicActivities")
+        or card.get("hemolyticCytotoxicActivities")
+        or []
+    )
+    for h_item in hemo_entries:
+        if not isinstance(h_item, dict):
+            continue
+        mg = h_item.get("activityMeasureForLysisGroup") or {}
+        mg_name = str(mg.get("name", "") if isinstance(mg, dict) else mg).lower()
+        mv = str(h_item.get("activityMeasureForLysisValue") or "").lower()
+        lysis_txt = f"{mg_name} {mv}".strip()
+        target_cell = h_item.get("targetCell") or {}
+        cell_name = str(
+            target_cell.get("name", target_cell) if isinstance(target_cell, dict) else target_cell
+        ).lower()
+
+        val_um = _extract_dbaasp_um_value(
+            h_item.get("activity"), h_item.get("concentration"), mw_approx
+        )
+        if val_um is None:
+            continue
+
+        if any(k in lysis_txt for k in ("50", "hc50", "lc50", "ec50", "ic50", "mhc")):
+            if any(k in cell_name for k in ("erythrocyte", "rbc")) or any(
+                k in lysis_txt for k in ("hemol", "hc50", "mhc")
+            ):
+                hc50_vals.append(val_um)
+            else:
+                cyto_fallback_hc50.append(val_um)
+    return hc50_vals, cyto_fallback_hc50
+
+
+def _classify_dbaasp_category(
+    card: Dict[str, Any],
+    tg_names: Sequence[str],
+    tg_lower: set[str],
+    mic_vals: Sequence[float],
+    ic50_vals: Sequence[float],
+    reported_hc50: Optional[float],
+) -> str:
+    has_amp_evidence = bool(
+        mic_vals or any(k in tg_lower for k in ("gram+", "gram-", "fungus", "virus", "parasite", "microb"))
+    )
+    has_acp_evidence = bool(ic50_vals or "cancer" in tg_lower)
+    if reported_hc50 is not None and reported_hc50 < 40.0 and not (has_amp_evidence and has_acp_evidence):
+        return "Hemolytic/Toxic"
+    if has_amp_evidence and has_acp_evidence:
+        return "Dual AMP+ACP"
+    if has_acp_evidence:
+        return "ACP"
+    if not has_amp_evidence and reported_hc50 is not None and reported_hc50 < 65.0:
+        return "Hemolytic/Toxic"
+    raw_cat = " ".join(tg_names) or str(card.get("activity_category", card.get("activity", "AMP")))
+    return normalize_activity_category(raw_cat)
+
+
 def parse_dbaasp_peptide_card(card: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """
     Parsea una ficha JSON de DBAASP v3 (`/peptides` o `/peptides/{id}`) extrayendo
@@ -121,112 +235,20 @@ def parse_dbaasp_peptide_card(card: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     ]
     tg_lower = {g.lower() for g in tg_names}
 
-    mic_vals: List[float] = []
-    ic50_vals: List[float] = []
-    hc50_vals: List[float] = []
-    cyto_fallback_hc50: List[float] = []
-    species_seen: List[str] = []
+    mic_vals, ic50_vals, species_seen = _extract_dbaasp_target_activities(card, mw_approx)
+    hc50_vals, cyto_fallback_hc50 = _extract_dbaasp_hemolytic_activities(card, mw_approx)
 
-    for act_item in card.get("targetActivities") or []:
-        if not isinstance(act_item, dict):
-            continue
-        sp = act_item.get("targetSpecies") or {}
-        sp_name = str(sp.get("name", sp) if isinstance(sp, dict) else sp).strip()
-        if sp_name and sp_name not in species_seen and len(species_seen) < 4:
-            species_seen.append(sp_name)
-        mg = act_item.get("activityMeasureGroup") or {}
-        mg_name = str(mg.get("name", "") if isinstance(mg, dict) else mg).upper()
-        mv = str(act_item.get("activityMeasureValue") or "").upper()
-        measure_txt = f"{mg_name} {mv}".strip()
-
-        raw_num = act_item.get("activity")
-        val_um: Optional[float] = None
-        if raw_num is not None:
-            try:
-                fv = float(raw_num)
-                if math.isfinite(fv) and 0.0 < fv <= 5000.0:
-                    val_um = fv
-            except (TypeError, ValueError):
-                val_um = None
-        if val_um is None:
-            val_um = _safe_float(act_item.get("concentration"), mw_da=mw_approx)
-        if val_um is None or val_um <= 0.0:
-            continue
-
-        sp_low = sp_name.lower()
-        is_cancer_line = any(h in sp_low for h in _CANCER_TARGET_HINTS)
-        if is_cancer_line and any(k in measure_txt for k in ("IC50", "EC50", "LC50", "GI50", "LD50", "IC90")):
-            ic50_vals.append(val_um)
-        elif any(k in measure_txt for k in ("MIC", "MBC", "IC50")) and not is_cancer_line:
-            mic_vals.append(val_um)
-
-    hemo_entries = (
-        card.get("hemoliticCytotoxicActivities")
-        or card.get("hemolyticCytotoxicActivities")
-        or []
+    reported_mic = round(float(np.median(mic_vals)), 3) if mic_vals else _safe_float(
+        card.get("reported_mic_um"), mw_da=mw_approx
     )
-    for h_item in hemo_entries:
-        if not isinstance(h_item, dict):
-            continue
-        mg = h_item.get("activityMeasureForLysisGroup") or {}
-        mg_name = str(mg.get("name", "") if isinstance(mg, dict) else mg).lower()
-        mv = str(h_item.get("activityMeasureForLysisValue") or "").lower()
-        lysis_txt = f"{mg_name} {mv}".strip()
-        target_cell = h_item.get("targetCell") or {}
-        cell_name = str(
-            target_cell.get("name", target_cell) if isinstance(target_cell, dict) else target_cell
-        ).lower()
-
-        raw_num = h_item.get("activity")
-        val_um = None
-        if raw_num is not None:
-            try:
-                fv = float(raw_num)
-                if math.isfinite(fv) and 0.0 < fv <= 5000.0:
-                    val_um = fv
-            except (TypeError, ValueError):
-                val_um = None
-        if val_um is None:
-            val_um = _safe_float(h_item.get("concentration"), mw_da=mw_approx)
-        if val_um is None or val_um <= 0.0:
-            continue
-
-        if any(k in lysis_txt for k in ("50", "hc50", "lc50", "ec50", "ic50", "mhc")):
-            if "erythrocyte" in cell_name or "rbc" in cell_name or "hemol" in lysis_txt or "hc50" in lysis_txt or "mhc" in lysis_txt:
-                hc50_vals.append(val_um)
-            else:
-                cyto_fallback_hc50.append(val_um)
-
-    reported_mic = round(float(np.median(mic_vals)), 3) if mic_vals else None
-    if reported_mic is None and card.get("reported_mic_um") is not None:
-        reported_mic = _safe_float(card.get("reported_mic_um"), mw_da=mw_approx)
-
-    reported_ic50 = round(float(np.median(ic50_vals)), 3) if ic50_vals else None
-    if reported_ic50 is None and card.get("reported_ic50_um") is not None:
-        reported_ic50 = _safe_float(card.get("reported_ic50_um"), mw_da=mw_approx)
-
+    reported_ic50 = round(float(np.median(ic50_vals)), 3) if ic50_vals else _safe_float(
+        card.get("reported_ic50_um"), mw_da=mw_approx
+    )
     eff_hc_list = hc50_vals or cyto_fallback_hc50
-    reported_hc50 = round(float(np.median(eff_hc_list)), 3) if eff_hc_list else None
-    if reported_hc50 is None and card.get("reported_hc50_um") is not None:
-        reported_hc50 = _safe_float(card.get("reported_hc50_um"), mw_da=mw_approx)
-
-    has_amp_evidence = bool(
-        mic_vals
-        or any(k in tg_lower for k in ("gram+", "gram-", "fungus", "virus", "parasite", "microb"))
+    reported_hc50 = round(float(np.median(eff_hc_list)), 3) if eff_hc_list else _safe_float(
+        card.get("reported_hc50_um"), mw_da=mw_approx
     )
-    has_acp_evidence = bool(ic50_vals or "cancer" in tg_lower)
-
-    if reported_hc50 is not None and reported_hc50 < 40.0 and not (has_amp_evidence and has_acp_evidence):
-        act_cat = "Hemolytic/Toxic"
-    elif has_amp_evidence and has_acp_evidence:
-        act_cat = "Dual AMP+ACP"
-    elif has_acp_evidence:
-        act_cat = "ACP"
-    elif not has_amp_evidence and reported_hc50 is not None and reported_hc50 < 65.0:
-        act_cat = "Hemolytic/Toxic"
-    else:
-        raw_cat = " ".join(tg_names) or str(card.get("activity_category", card.get("activity", "AMP")))
-        act_cat = normalize_activity_category(raw_cat)
+    act_cat = _classify_dbaasp_category(card, tg_names, tg_lower, mic_vals, ic50_vals, reported_hc50)
 
     dbaasp_code = str(card.get("dbaaspId") or f"DBAASP_{card.get('id', '')}")
     return {

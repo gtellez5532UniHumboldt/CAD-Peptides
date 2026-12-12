@@ -149,6 +149,95 @@ def _render_generation_filter_and_selection(
     return filtered_pool, selected_ids
 
 
+def _render_selected_actions_block(
+    filtered_pool: List[PeptideRecord],
+    selected_ids: List[str],
+    cfg_sb: FilterConfig,
+) -> None:
+    if not selected_ids:
+        return
+    sel_names = [r.name for r in filtered_pool if r.id in set(selected_ids)]
+    st.info(f"⭐ **{len(sel_names)} seleccionada(s):** {', '.join(sel_names[:5])}" + ("..." if len(sel_names) > 5 else ""))
+    col_sel_act1, col_sel_act2 = st.columns(2)
+    with col_sel_act1:
+        if st.button("✖ Limpiar Selección", width="stretch", key="btn_sb_clear_sel"):
+            st.session_state["selected_peptide_ids"] = []
+            st.session_state["_sb_last_synced_sel"] = ()
+            clear_selection_trackers()
+            st.rerun()
+    with col_sel_act2:
+        if st.button("🗑️ Eliminar Sel.", width="stretch", key="btn_sb_delete_sel", help="Elimina del pool únicamente las secuencias marcadas"):
+            st.session_state["_pending_destructive_action"] = {
+                "action": "delete_selected",
+                "ids": list(selected_ids),
+            }
+            st.rerun()
+
+    with st.expander("🧪 Crear Nuevo Pool desde Selección", expanded=False):
+        fork_proj_name = st.text_input(
+            "Nombre del nuevo proyecto/pool:",
+            value=f"{st.session_state['project_name']}_subset",
+            key="sb_fork_proj_name",
+        ).strip()
+        fork_reset_gen0 = st.checkbox(
+            "Reiniciar generaciones seleccionadas a Gen_0",
+            value=True,
+            key="sb_fork_reset_gen0",
+        )
+        if st.button("🚀 Crear Nuevo Pool con Seleccionadas", type="primary", width="stretch", key="btn_sb_fork_pool"):
+            forked = fork_pool_from_selection(
+                st.session_state["peptide_pool"],
+                selected_ids,
+                reset_to_gen0=fork_reset_gen0,
+            )
+            if forked:
+                reset_session_for_new_project(
+                    new_project_name=fork_proj_name or f"{st.session_state['project_name']}_subset",
+                    custom_pool=forked,
+                    custom_filter_cfg=cfg_sb,
+                    clear_3d=False,
+                )
+                st.rerun()
+
+
+def _render_rename_peptide_expander(
+    peptide_pool: List[PeptideRecord],
+    filtered_pool: List[PeptideRecord],
+    selected_ids: List[str],
+) -> None:
+    if not filtered_pool:
+        return
+    with st.expander("✏️ Renombrar Secuencia de Interés", expanded=False):
+        ren_by_id = {r.id: r for r in filtered_pool}
+        ren_options = [r.id for r in filtered_pool]
+        default_ren_idx = ren_options.index(selected_ids[0]) if (selected_ids and selected_ids[0] in ren_by_id) else 0
+        ren_target_id = st.selectbox(
+            "Secuencia a renombrar:",
+            options=ren_options,
+            index=default_ren_idx,
+            format_func=lambda rid: f"{ren_by_id[rid].name} [Gen_{ren_by_id[rid].generation}]",
+            key="sb_rename_target_id",
+        )
+        curr_ren_rec = ren_by_id[ren_target_id]
+        new_pep_name = st.text_input(
+            "Nuevo nombre:",
+            value=curr_ren_rec.name,
+            key=f"sb_rename_input_{ren_target_id}",
+        ).strip()
+        if st.button("💾 Guardar Nombre", width="stretch", key="btn_sb_save_rename"):
+            if not new_pep_name:
+                st.warning("El nombre no puede estar vacío.")
+            elif any(r.name == new_pep_name and r.id != curr_ren_rec.id for r in peptide_pool):
+                st.warning(f"Ya existe otro péptido llamado '{new_pep_name}'. Elige un nombre único.")
+            elif new_pep_name != curr_ren_rec.name:
+                curr_ren_rec.name = new_pep_name
+                if curr_ren_rec.id in st.session_state.get("p5_structure_3d_reports", {}):
+                    st.session_state["p5_structure_3d_reports"][curr_ren_rec.id].peptide_name = new_pep_name
+                invalidate_derived_caches(keep_3d_ids=[r.id for r in peptide_pool])
+                st.success(f"Renombrado a '{new_pep_name}'.")
+                st.rerun()
+
+
 def _render_pool_management_section(
     peptide_pool: List[PeptideRecord],
     filtered_pool: List[PeptideRecord],
@@ -156,80 +245,8 @@ def _render_pool_management_section(
     cfg_sb: FilterConfig,
 ) -> None:
     """Renderiza acciones sobre selección, renombrado, reinicio de proyecto, deshacer y CSV."""
-    if selected_ids:
-        sel_names = [r.name for r in filtered_pool if r.id in set(selected_ids)]
-        st.info(f"⭐ **{len(sel_names)} seleccionada(s):** {', '.join(sel_names[:5])}" + ("..." if len(sel_names) > 5 else ""))
-        col_sel_act1, col_sel_act2 = st.columns(2)
-        with col_sel_act1:
-            if st.button("✖ Limpiar Selección", width="stretch", key="btn_sb_clear_sel"):
-                st.session_state["selected_peptide_ids"] = []
-                st.session_state["_sb_last_synced_sel"] = ()
-                clear_selection_trackers()
-                st.rerun()
-        with col_sel_act2:
-            if st.button("🗑️ Eliminar Sel.", width="stretch", key="btn_sb_delete_sel", help="Elimina del pool únicamente las secuencias marcadas"):
-                st.session_state["_pending_destructive_action"] = {
-                    "action": "delete_selected",
-                    "ids": list(selected_ids),
-                }
-                st.rerun()
-
-        with st.expander("🧪 Crear Nuevo Pool desde Selección", expanded=False):
-            fork_proj_name = st.text_input(
-                "Nombre del nuevo proyecto/pool:",
-                value=f"{st.session_state['project_name']}_subset",
-                key="sb_fork_proj_name",
-            ).strip()
-            fork_reset_gen0 = st.checkbox(
-                "Reiniciar generaciones seleccionadas a Gen_0",
-                value=True,
-                key="sb_fork_reset_gen0",
-            )
-            if st.button("🚀 Crear Nuevo Pool con Seleccionadas", type="primary", width="stretch", key="btn_sb_fork_pool"):
-                forked = fork_pool_from_selection(
-                    st.session_state["peptide_pool"],
-                    selected_ids,
-                    reset_to_gen0=fork_reset_gen0,
-                )
-                if forked:
-                    reset_session_for_new_project(
-                        new_project_name=fork_proj_name or f"{st.session_state['project_name']}_subset",
-                        custom_pool=forked,
-                        custom_filter_cfg=cfg_sb,
-                        clear_3d=False,
-                    )
-                    st.rerun()
-
-    if filtered_pool:
-        with st.expander("✏️ Renombrar Secuencia de Interés", expanded=False):
-            ren_by_id = {r.id: r for r in filtered_pool}
-            ren_options = [r.id for r in filtered_pool]
-            default_ren_idx = ren_options.index(selected_ids[0]) if (selected_ids and selected_ids[0] in ren_by_id) else 0
-            ren_target_id = st.selectbox(
-                "Secuencia a renombrar:",
-                options=ren_options,
-                index=default_ren_idx,
-                format_func=lambda rid: f"{ren_by_id[rid].name} [Gen_{ren_by_id[rid].generation}]",
-                key="sb_rename_target_id",
-            )
-            curr_ren_rec = ren_by_id[ren_target_id]
-            new_pep_name = st.text_input(
-                "Nuevo nombre:",
-                value=curr_ren_rec.name,
-                key=f"sb_rename_input_{ren_target_id}",
-            ).strip()
-            if st.button("💾 Guardar Nombre", width="stretch", key="btn_sb_save_rename"):
-                if not new_pep_name:
-                    st.warning("El nombre no puede estar vacío.")
-                elif any(r.name == new_pep_name and r.id != curr_ren_rec.id for r in peptide_pool):
-                    st.warning(f"Ya existe otro péptido llamado '{new_pep_name}'. Elige un nombre único.")
-                elif new_pep_name != curr_ren_rec.name:
-                    curr_ren_rec.name = new_pep_name
-                    if curr_ren_rec.id in st.session_state.get("p5_structure_3d_reports", {}):
-                        st.session_state["p5_structure_3d_reports"][curr_ren_rec.id].peptide_name = new_pep_name
-                    invalidate_derived_caches(keep_3d_ids=[r.id for r in peptide_pool])
-                    st.success(f"Renombrado a '{new_pep_name}'.")
-                    st.rerun()
+    _render_selected_actions_block(filtered_pool, selected_ids, cfg_sb)
+    _render_rename_peptide_expander(peptide_pool, filtered_pool, selected_ids)
 
     with st.expander("✨ Empezar de 0 / Nueva Sesión", expanded=False):
         new_proj_name_input = st.text_input(
@@ -263,10 +280,11 @@ def _render_pool_management_section(
             st.rerun()
 
     undo_snap = st.session_state.get("_undo_pool_snapshot")
-    if isinstance(undo_snap, dict):
-        if st.button(f"↩️ Deshacer: {undo_snap.get('label', 'último cambio')}", width="stretch", key="btn_sb_undo_pool"):
-            if restore_undo_snapshot():
-                st.rerun()
+    if isinstance(undo_snap, dict) and st.button(
+        f"↩️ Deshacer: {undo_snap.get('label', 'último cambio')}", width="stretch", key="btn_sb_undo_pool"
+    ):
+        if restore_undo_snapshot():
+            st.rerun()
 
     if filtered_pool:
         df_export_sb = records_to_dataframe(filtered_pool)

@@ -63,6 +63,91 @@ def _build_styled_table(
     return tbl
 
 
+def _append_pdf_3d_section(
+    story: List[Any],
+    rel_3d: Dict[str, Any],
+    assets: Dict[str, bytes],
+    st_h2: Any,
+) -> None:
+    if not rel_3d:
+        return
+    story.append(PageBreak())
+    story.append(Paragraph("6. Validación Estructural 3D Top-K y Momento Hidrofóbico 3D (Panel 5)", st_h2))
+    h3d = ["Péptido", "Motor 3D", "Res.", "pLDDT", "3D-HM", "Hélice 3D %", "Rg (Å)", "d_EE (Å)", "Anfip. 3D", "Notas"]
+    r3d = [
+        [
+            rep.peptide_name[:20],
+            rep.source_backend[:26],
+            str(rep.n_residues),
+            f"{rep.mean_plddt:.1f}" if rep.mean_plddt is not None else "N/A",
+            f"{rep.hydrophobic_moment_3d:.3f}",
+            f"{rep.helix_content_3d_pct:.1f}%",
+            f"{rep.radius_of_gyration_a:.2f}",
+            f"{rep.end_to_end_distance_a:.2f}",
+            f"{rep.amphipathic_3d_ratio:.2f}",
+            ("; ".join(rep.warnings)[:42]) if rep.warnings else "OK",
+        ]
+        for rep in rel_3d.values()
+    ]
+    story.append(_build_styled_table(h3d, r3d, font_size=6.8))
+    story.append(Spacer(1, 0.35 * cm))
+
+    img_3d_keys = [k for k in assets if k.startswith("p5_3d_")]
+    for i in range(0, min(len(img_3d_keys), 4), 2):
+        pair = [
+            RLImage(io.BytesIO(assets[k]), width=12.8 * cm, height=8.8 * cm)
+            for k in img_3d_keys[i : i + 2]
+        ]
+        t_pair = Table([pair])
+        t_pair.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "CENTER")]))
+        story.append(t_pair)
+        story.append(Spacer(1, 0.25 * cm))
+
+
+def _append_pdf_al_wetlab_section(
+    story: List[Any],
+    al_candidates: Optional[Sequence[Any]],
+    wetlab_summary_df: Optional[pd.DataFrame],
+    st_h2: Any,
+    st_body: Any,
+) -> None:
+    has_al = bool(al_candidates)
+    has_wl = wetlab_summary_df is not None and not wetlab_summary_df.empty
+    if not (has_al or has_wl):
+        return
+    story.append(PageBreak())
+    story.append(Paragraph("7. Active Learning Multiobjetivo y Evidencia Experimental Wet-Lab (DBTL)", st_h2))
+    if has_al:
+        al_headers = ["Rank", "Lote", "Péptido", "Gen", "Adquisición", "Explotación", "Incertidumbre", "Diversidad", "Estado AD"]
+        al_rows = [
+            [
+                str(c.batch_rank or "-"),
+                "SI" if c.selected_for_batch else "No",
+                c.name[:20],
+                f"G{c.generation}",
+                f"{c.acquisition_score:.3f}",
+                f"{c.exploit_score:.3f}",
+                f"{c.uncertainty_score:.3f}",
+                f"{c.diversity_gain:.2f}",
+                c.ad_status,
+            ]
+            for c in list(al_candidates)[:15]
+        ]
+        story.append(_build_styled_table(al_headers, al_rows, font_size=7.0))
+        story.append(Spacer(1, 0.35 * cm))
+    if has_wl and wetlab_summary_df is not None:
+        story.append(Paragraph("Resumen Consolidado de Ensayos Wet-Lab (GM-MIC, Tumoral, PBMCs y Hemólisis):", st_body))
+        wl_cols = [
+            c for c in ["Péptido", "Nº Ensayos", "GM-MIC (µM)", "GM-IC50 Tumor (µM)", "CC50 Sanas/PBMCs (µM)", "HC50 Hemólisis (µM)", "Techo Seguridad (µM)", "SI Experimental"]
+            if c in wetlab_summary_df.columns
+        ]
+        wl_rows = [
+            [("-" if pd.isna(row[c]) else str(row[c])) for c in wl_cols]
+            for _, row in wetlab_summary_df.head(20).iterrows()
+        ]
+        story.append(_build_styled_table(wl_cols, wl_rows, font_size=7.0))
+
+
 def build_global_pdf_report(
     project_name: str,
     records: Sequence[PeptideRecord],
@@ -249,70 +334,8 @@ def build_global_pdf_report(
             ]
             story.append(_build_styled_table(knn_headers, knn_rows, font_size=7.0))
 
-    if rel_3d:
-        story.append(PageBreak())
-        story.append(Paragraph("6. Validación Estructural 3D Top-K y Momento Hidrofóbico 3D (Panel 5)", st_h2))
-        h3d = ["Péptido", "Motor 3D", "Res.", "pLDDT", "3D-HM", "Hélice 3D %", "Rg (Å)", "d_EE (Å)", "Anfip. 3D", "Notas"]
-        r3d = [
-            [
-                rep.peptide_name[:20],
-                rep.source_backend[:26],
-                str(rep.n_residues),
-                f"{rep.mean_plddt:.1f}" if rep.mean_plddt is not None else "N/A",
-                f"{rep.hydrophobic_moment_3d:.3f}",
-                f"{rep.helix_content_3d_pct:.1f}%",
-                f"{rep.radius_of_gyration_a:.2f}",
-                f"{rep.end_to_end_distance_a:.2f}",
-                f"{rep.amphipathic_3d_ratio:.2f}",
-                ("; ".join(rep.warnings)[:42]) if rep.warnings else "OK",
-            ]
-            for rep in rel_3d.values()
-        ]
-        story.append(_build_styled_table(h3d, r3d, font_size=6.8))
-        story.append(Spacer(1, 0.35 * cm))
-
-        img_3d_keys = [k for k in assets if k.startswith("p5_3d_")]
-        for i in range(0, min(len(img_3d_keys), 4), 2):
-            pair = [
-                RLImage(io.BytesIO(assets[k]), width=12.8 * cm, height=8.8 * cm)
-                for k in img_3d_keys[i : i + 2]
-            ]
-            t_pair = Table([pair])
-            t_pair.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "CENTER")]))
-            story.append(t_pair)
-            story.append(Spacer(1, 0.25 * cm))
-
-    has_al = bool(al_candidates)
-    has_wl = wetlab_summary_df is not None and not wetlab_summary_df.empty
-    if has_al or has_wl:
-        story.append(PageBreak())
-        story.append(Paragraph("7. Active Learning Multiobjetivo y Evidencia Experimental Wet-Lab (DBTL)", st_h2))
-        if has_al:
-            al_headers = ["Rank", "Lote", "Péptido", "Gen", "Adquisición", "Explotación", "Incertidumbre", "Diversidad", "Estado AD"]
-            al_rows = [
-                [
-                    str(c.batch_rank or "-"),
-                    "SI" if c.selected_for_batch else "No",
-                    c.name[:20],
-                    f"G{c.generation}",
-                    f"{c.acquisition_score:.3f}",
-                    f"{c.exploit_score:.3f}",
-                    f"{c.uncertainty_score:.3f}",
-                    f"{c.diversity_gain:.2f}",
-                    c.ad_status,
-                ]
-                for c in list(al_candidates)[:15]
-            ]
-            story.append(_build_styled_table(al_headers, al_rows, font_size=7.0))
-            story.append(Spacer(1, 0.35 * cm))
-        if has_wl and wetlab_summary_df is not None:
-            story.append(Paragraph("Resumen Consolidado de Ensayos Wet-Lab (GM-MIC, Tumoral, PBMCs y Hemólisis):", st_body))
-            wl_cols = [c for c in ["Péptido", "Nº Ensayos", "GM-MIC (µM)", "GM-IC50 Tumor (µM)", "CC50 Sanas/PBMCs (µM)", "HC50 Hemólisis (µM)", "Techo Seguridad (µM)", "SI Experimental"] if c in wetlab_summary_df.columns]
-            wl_rows = [
-                [("-" if pd.isna(row[c]) else str(row[c])) for c in wl_cols]
-                for _, row in wetlab_summary_df.head(20).iterrows()
-            ]
-            story.append(_build_styled_table(wl_cols, wl_rows, font_size=7.0))
+    _append_pdf_3d_section(story, rel_3d, assets, st_h2)
+    _append_pdf_al_wetlab_section(story, al_candidates, wetlab_summary_df, st_h2, st_body)
 
     doc.build(story, onFirstPage=_on_page, onLaterPages=_on_page)
     return buf.getvalue()
