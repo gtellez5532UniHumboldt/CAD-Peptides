@@ -66,7 +66,7 @@ logger = logging.getLogger(__name__)
 
 
 def get_connectors_status() -> Dict[str, Dict[str, Any]]:
-    """Devuelve el estado honesto de disponibilidad y tipo de backend de los 12 conectores del Módulo 2."""
+    """Devuelve el estado honesto de disponibilidad y tipo de backend de los 13 conectores del Módulo 2."""
     return get_external_predictors_status(which_fn=shutil.which)
 
 

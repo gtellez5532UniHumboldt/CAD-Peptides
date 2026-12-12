@@ -266,7 +266,7 @@ def get_external_predictors_status(
     root: Optional[Path] = None,
     which_fn: Optional[Callable[[str], Optional[str]]] = None,
 ) -> Dict[str, Dict[str, Any]]:
-    """Devuelve el estado real de instalación y backend activo de los 12 conectores."""
+    """Devuelve el estado real de instalación y backend activo de los 13 conectores."""
     status: Dict[str, Dict[str, Any]] = {}
     for key in CONNECTOR_ORDER:
         meta = CONNECTOR_METADATA[key]

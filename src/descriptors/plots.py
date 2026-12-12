@@ -413,9 +413,9 @@ def plot_hierarchical_clustering(
     )
     cols = list(feature_cols or default_cols)
     df = records_to_dataframe(records)
-    if len(df) < 2:
+    if len(df) < 2 or len(cols) < 2:
         fig = go.Figure()
-        fig.update_layout(title="Se requieren al menos 2 péptidos para el clustering jerárquico.")
+        fig.update_layout(title="Se requieren al menos 2 péptidos y 2 descriptores para el clustering jerárquico.")
         return fig
 
     names = df["name"].tolist()

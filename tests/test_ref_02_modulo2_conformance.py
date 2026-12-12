@@ -507,8 +507,11 @@ def test_connector_metadata_web_only_honesty_and_count_discrepancy(
     monkeypatch.setattr("src.external_predictors.PREDICTORS_ROOT", tmp_path / "no_sidecars")
     monkeypatch.setattr("src.functional_mod2.shutil.which", lambda _name: None)
 
-    # Discrepancy audit: src/functional_mod2.py:69 & src/external_predictors.py:269
-    # docstrings state "12 conectores", while CONNECTOR_ORDER/CONNECTOR_METADATA contain 13.
+    # P2 fix: docstrings updated to "13 conectores" matching CONNECTOR_ORDER/CONNECTOR_METADATA
+    from src.functional_mod2 import get_connectors_status
+
+    assert "13 conectores" in (get_connectors_status.__doc__ or "")
+    assert "13 conectores" in (get_external_predictors_status.__doc__ or "")
     assert len(CONNECTOR_ORDER) == 13
     assert len(CONNECTOR_METADATA) == 13
     assert len(_IMPLEMENTED_EXTERNAL_ADAPTERS) == 7

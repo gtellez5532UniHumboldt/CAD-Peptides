@@ -472,9 +472,11 @@ def compute_som_grid_analysis(
     random_seed: int = 42,
     targeting_mode: str = "MIXED_DUAL",
     max_db_points: int = 1500,
+    random_state: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Entrena un Mapa Autoorganizado de Kohonen (MiniSom) sobre descriptores M1 estandarizados."""
-    db_df = _stratified_subsample_vault_df(db_df, max_rows=max_db_points, random_state=random_seed)
+    eff_seed = int(random_state if random_state is not None else random_seed)
+    db_df = _stratified_subsample_vault_df(db_df, max_rows=max_db_points, random_state=eff_seed)
     features = [c for c in (feature_cols or DEFAULT_KNN_FEATURES) if c in db_df.columns]
     if len(features) < 2:
         features = ["net_charge_ph7_4", "mu_h", "hydrophobic_ratio", "aliphatic_index"]
@@ -483,7 +485,7 @@ def compute_som_grid_analysis(
     db_mat = db_df[features].fillna(0.0).to_numpy(dtype=float)
     scaler = StandardScaler()
     db_scaled = scaler.fit_transform(db_mat)
-    weights_scaled, get_bmu = _train_som_weights(db_scaled, nx, ny, num_iterations, random_seed)
+    weights_scaled, get_bmu = _train_som_weights(db_scaled, nx, ny, num_iterations, eff_seed)
 
     occupancy_grid = np.zeros((nx, ny), dtype=int)
     cat_score_accum = np.zeros((nx, ny), dtype=float)

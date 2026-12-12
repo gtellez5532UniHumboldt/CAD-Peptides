@@ -370,7 +370,7 @@ def test_plots_3d_idw_fallback_and_clustering_boundaries(monomer_dict: Dict[str,
     assert len(fig_clust_ward.data) >= 2
     assert "Average" in fig_clust_ward.layout.title.text
 
-    # Documented boundary discrepancy: UI (render_m1_clustering_fragment) blocks < 2 descriptors,
-    # whereas plot_hierarchical_clustering() directly accepts 1 feature column and still plots.
+    # P2 fix: plot_hierarchical_clustering() enforces >= 2 descriptors (matching UI & ref/01_)
     fig_clust_1col = plot_hierarchical_clustering(recs[:3], feature_cols=["mw"])
-    assert len(fig_clust_1col.data) >= 2
+    assert len(fig_clust_1col.data) == 0
+    assert "2 descriptores" in fig_clust_1col.layout.title.text

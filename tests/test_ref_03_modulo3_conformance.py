@@ -371,7 +371,7 @@ def test_frozen_db_projection_convex_hull_kde_and_som(tmp_path: Path) -> None:
 
     assert len(plot_kde_chemical_space_hotspots(kde_res).data) >= 4
 
-    som_res = compute_som_grid_analysis(db_df, pool_large, grid_size=(5, 5), num_iterations=100, random_seed=42)
+    som_res = compute_som_grid_analysis(db_df, pool_large, grid_size=(5, 5), num_iterations=100, random_state=42)
     assert som_res["sparse_db_warning"] is True  # 18 < 5*5*3=75
     assert som_res["occupancy_grid"].sum() == len(db_df)
     assert len(plot_som_kohonen_map(som_res).data) >= 2

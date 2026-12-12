@@ -103,8 +103,8 @@ Los siguientes hallazgos representan discrepancias verificadas entre el comporta
 6. **[Resuelto] Ajustar `HemoPI2Connector` con `W`, manifiesto `FamilyCalibrator` y `Motor A/B`:** Penalización de exceso de `W` en `HemoPI2Connector` (`hc50 < 120 µM` para `W*20`), carga estricta con `require_manifest=True` en campañas, preservación estratificada $k=1\dots\text{max\_mut}$ en Motor A, `pareto_candidates` estricto a `Rank 1` en Motor B, paso de `chem_info` en `sliding_window_truncation` y paso de `ESM-2` (`get_cached_plm_engine`) en MaxMin UI.
 7. **[Resuelto] Corregir rotación acumulada multi-Prolina, censura por endpoint y advertencia `[XYZ]`:** Transformación rígida encadenada para múltiples Prolinas en `src/structure/geometry.py`, campo `endpoint_operators` en CSV ancho (`src/al/csv_ingest.py`) y `logger.warning` ante tokens `[XYZ]` omitidos en `Panel 0`.
 
-### Prioridad P2 (Alineación documental y limpieza menor)
-8. **Sincronizar docstrings y `ref/` menores:** Actualizar `58` campos en `ref/06:231`, `parse_modified_sequence_string` en `ref/00:223`, `("umap", "pca")` en `ref/03:130` (o implementar `"tsne"` en KDE), `"13 conectores"` en docstrings de `M2`, unificar `"Not_Evaluated"`, `random_state` en `SOM` y `len(cols) < 2` en `plot_hierarchical_clustering()`.
+### Prioridad P2 (Alineación documental y limpieza menor — **Resuelto en `main`**)
+8. **[Resuelto] Sincronizar docstrings y `ref/` menores:** Actualizado a `58 campos` en [`ref/06`](06_panel6_autopilot_dbtl_calibracion.md), `parse_modified_sequence_string` y `logger.warning` `[XYZ]` en [`ref/00`](00_panel0_ingesta_quimica.md), distinción `("umap", "tsne", "pca")` vs `("umap", "pca")` en [`ref/03`](03_modulo3_boveda_topologia_msa.md), `"13 conectores"` en docstrings de `M2`, `"Not_Evaluated"` en `src/al/acquisition.py`, parámetro `random_state` en `compute_som_grid_analysis` (`src/vault/chemspace.py`) y bloqueo `len(cols) < 2` en `plot_hierarchical_clustering()` (`src/descriptors/plots.py`).
 
 ---
 [← Índice de Referencia](README.md)

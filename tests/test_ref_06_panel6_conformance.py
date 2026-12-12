@@ -4,8 +4,8 @@ Autopilot DBTL y Calibración Experimental por Familia
 (ref/06_panel6_autopilot_dbtl_calibracion.md).
 
 Discrepancias verificadas frente a ref/06 (documentadas sin modificar src/):
-1. `prediction_snapshot.json` (`src/autopilot/campaign_io.py:23-82`) exporta 58 campos por fila,
-   mientras `ref/06` §3 (línea 231) indica 52 campos.
+1. `[Resuelto P2] prediction_snapshot.json` (`src/autopilot/campaign_io.py:23-82`) exporta 58 campos por fila,
+   sincronizado con `ref/06` §3.
 2. `[Resuelto P1]` Production campaign flows (`src/autopilot/runner.py`, `src/calibration/calibrator.py`,
    `ui/sections/p6_autopilot_run.py`) now enforce `require_manifest=True` when loading `FamilyCalibrator`.
 3. `EndpointCalibrationState` con `n < 4` (`src/calibration/calibrator.py:363`) calcula
@@ -299,7 +299,7 @@ def test_autopilot_offline_round_controls_and_exported_artifacts(tmp_path: Path)
     assert "Nota de canal paralelo ACP" in report_txt
 
     snap_rows = json.loads(snap_p.read_text(encoding="utf-8"))
-    # Documentar discrepancia verificada: _build_snapshot_row emite 58 columnas vs 52 mencionadas en ref/06
+    # P2 fix: prediction_snapshot.json emite 58 columnas, sincronizado con ref/06
     assert len(snap_rows[0]) == 58
     manifest_data = json.loads(manifest_p.read_text(encoding="utf-8"))
     assert "stage0_seed_audit" in manifest_data["stage_timings_sec"]

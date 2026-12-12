@@ -228,7 +228,7 @@ Para cada endpoint con $n \ge 4$ muestras (si $n < 4$, conserva la predicción b
 
 Todos los artefactos se almacenan bajo `data/campaigns/<campaign_id>/`:
 - `round_<N>/campaign_manifest.json`: configuración completa, diagnóstico de semilla, resumen del calibrador usado, `stage_timings_sec` y advertencias.
-- `round_<N>/prediction_snapshot.json` y `.csv`: tabla congelada de los miembros del lote con 52 campos fisicoquímicos, funcionales, conformales, `channel_predictions`, `chemistry_gap_flags`, desarrollabilidad y métricas 3D.
+- `round_<N>/prediction_snapshot.json` y `.csv`: tabla congelada de los miembros del lote con 58 campos fisicoquímicos, funcionales, conformales, `channel_predictions`, `chemistry_gap_flags`, desarrollabilidad y métricas 3D.
 - `round_<N>/synthesis_order_sheet.csv`: hoja depurada para síntesis SPPS (`batch_rank`, `role`, `name`, `raw_sequence`, `canonical_sequence`, `modification_signature`, `mw_da`, `pi`, `net_charge_ph7_4`, `spps_difficulty_score`, `mutations_from_seed`, predicciones de referencia y justificación).
 - `round_<N>/wetlab_template_round_<N>.csv`: plantilla en formato largo con ensayos prellenados de `MIC` (`E. coli ATCC 25922`, `S. aureus ATCC 29213`, `P. aeruginosa PAO1`), `HC50` (`hRBC`), `CC50_HEALTHY` (`PBMCs`) y, cuando `targeting_mode != "AMP_FOCUSED"`, `IC50_TUMOR` (`MCF-7`, `HeLa`). Soporta valores con censura (`>128`, `<2`) y conversión automática desde `ug/mL` usando la masa molecular exacta.
 - `round_<N>/round_report.md` y `round_<N>/validation_round_<N>.json`.

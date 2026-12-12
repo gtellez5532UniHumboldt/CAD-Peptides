@@ -178,6 +178,7 @@ def plot_active_learning_pareto(candidates: Sequence[ActiveLearningCandidate]) -
         "Borderline": "#F59E0B",
         "Out-of-Domain": "#EF4444",
         "Not Evaluated": "#94A3B8",
+        "Not_Evaluated": "#94A3B8",
     }
     non_sel = [c for c in candidates if not c.selected_for_batch]
     sel = [c for c in candidates if c.selected_for_batch]
