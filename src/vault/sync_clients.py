@@ -27,7 +27,7 @@ try:
 
     HAS_HTTPX = True
 except Exception:
-    httpx = None  # type: ignore
+    httpx = None
     HAS_HTTPX = False
 
 
@@ -407,7 +407,7 @@ class AsyncDatabaseSyncClient:
             for item in summary_items:
                 pid = item.get("id")
                 source_obj = cards_by_id.get(pid, item)
-                rec = parse_dbaasp_peptide_card(source_obj)
+                rec = parse_dbaasp_peptide_card(source_obj) if source_obj is not None else None
                 if rec is not None:
                     parsed.append(rec)
             if parsed:

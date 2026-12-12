@@ -42,7 +42,7 @@ def _make_peptide_batch_problem(ctx: _InfillSearchContext) -> Any:
     pen_f = np.concatenate([[10.0], np.ones(ctx.n_obj - 1, dtype=float)])
     pen_g = np.array([5.0, 5.0], dtype=float)
 
-    class _PeptideBatchProblem(Problem):  # type: ignore
+    class _PeptideBatchProblem(Problem):
         def __init__(self) -> None:
             super().__init__(
                 n_var=ctx.n_edit, n_obj=ctx.n_obj, n_ieq_constr=2, xl=0, xu=ctx.n_tok - 1, vtype=int
@@ -64,7 +64,7 @@ def _make_peptide_batch_problem(ctx: _InfillSearchContext) -> Any:
 
 
 def _make_warm_start_sampling(ctx: _InfillSearchContext, op_rng: random.Random) -> Any:
-    class _WarmStartDiscreteSampling(Sampling):  # type: ignore
+    class _WarmStartDiscreteSampling(Sampling):
         def _do(self, problem: Any, n_samples: int, **kwargs: Any) -> np.ndarray:
             X = np.zeros((n_samples, ctx.n_edit), dtype=int)
             seen: set[str] = set()
@@ -89,7 +89,7 @@ def _make_warm_start_sampling(ctx: _InfillSearchContext, op_rng: random.Random) 
 
 
 def _make_helical_crossover(ctx: _InfillSearchContext, op_rng: random.Random) -> Any:
-    class _HelicalFaceDiscreteCrossover(Crossover):  # type: ignore
+    class _HelicalFaceDiscreteCrossover(Crossover):
         def __init__(self) -> None:
             super().__init__(n_parents=2, n_offsprings=2)
 
@@ -114,7 +114,7 @@ def _make_helical_crossover(ctx: _InfillSearchContext, op_rng: random.Random) ->
 
 
 def _make_plm_mutation(ctx: _InfillSearchContext, op_rng: random.Random) -> Any:
-    class _PLMGuidedDiscreteMutation(Mutation):  # type: ignore
+    class _PLMGuidedDiscreteMutation(Mutation):
         def _do(self, problem: Any, X: np.ndarray, **kwargs: Any) -> np.ndarray:
             Y = X.copy()
             for i in range(len(Y)):
@@ -131,7 +131,7 @@ def _make_plm_mutation(ctx: _InfillSearchContext, op_rng: random.Random) -> Any:
 
 
 def _make_hypervolume_callback(ctx: _InfillSearchContext, early_stop_patience: int) -> Any:
-    class _HypervolumeCallback(Callback):  # type: ignore
+    class _HypervolumeCallback(Callback):
         def notify(self, algorithm_obj: Any) -> None:
             gen_n = int(getattr(algorithm_obj, "n_gen", len(ctx.convergence_history) + 1))
             ctx.record_generation_metrics(gen_n)
@@ -153,7 +153,7 @@ def _build_pymoo_components(
     op_rng: random.Random,
     early_stop_patience: int,
 ) -> Tuple[Any, Dict[str, Any], Any]:
-    class _PeptideDuplicateElimination(ElementwiseDuplicateElimination):  # type: ignore
+    class _PeptideDuplicateElimination(ElementwiseDuplicateElimination):
         def is_equal(self, a: Any, b: Any) -> bool:
             return bool(np.array_equal(a.X, b.X))
 

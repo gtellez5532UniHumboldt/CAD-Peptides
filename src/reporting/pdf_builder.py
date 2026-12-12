@@ -117,7 +117,7 @@ def _append_pdf_al_wetlab_section(
         return
     story.append(PageBreak())
     story.append(Paragraph("7. Active Learning Multiobjetivo y Evidencia Experimental Wet-Lab (DBTL)", st_h2))
-    if has_al:
+    if al_candidates:
         al_headers = ["Rank", "Lote", "Péptido", "Gen", "Adquisición", "Explotación", "Incertidumbre", "Diversidad", "Estado AD"]
         al_rows = [
             [

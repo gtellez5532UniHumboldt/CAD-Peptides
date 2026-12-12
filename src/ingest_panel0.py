@@ -23,7 +23,7 @@ import random
 import re
 import uuid
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from src.descriptors_mod1 import (
     AA_RESIDUE_MASS,
@@ -49,13 +49,13 @@ try:
 
     HAS_RDKIT = True
 except ImportError:
-    Chem = None  # type: ignore
-    Descriptors = None  # type: ignore
-    rdMolDescriptors = None  # type: ignore
+    Chem = None
+    Descriptors = None
+    rdMolDescriptors = None
     HAS_RDKIT = False
 
 try:
-    import pyPept  # type: ignore
+    import pyPept
 
     HAS_PYPEPT = True
 except ImportError:
@@ -275,11 +275,11 @@ def compute_atomic_descriptors(
     term_defs = m_dict.get("terminal_modifications", {})
     nnaa_defs = m_dict.get("non_natural_monomers", {})
 
-    if chem_info.n_term_mod in term_defs.get("n_term", {}):
+    if chem_info.n_term_mod and chem_info.n_term_mod in term_defs.get("n_term", {}):
         mw_val += float(term_defs["n_term"][chem_info.n_term_mod].get("delta_mw", 0.0))
         n_logp_map = {"Ac": 0.45, "For": 0.15, "Myr": 5.20}
         logp_sum += n_logp_map.get(chem_info.n_term_mod, 0.30)
-    if chem_info.c_term_mod in term_defs.get("c_term", {}):
+    if chem_info.c_term_mod and chem_info.c_term_mod in term_defs.get("c_term", {}):
         mw_val += float(term_defs["c_term"][chem_info.c_term_mod].get("delta_mw", 0.0))
         c_logp_map = {"NH2": 0.25, "OMe": 0.55}
         logp_sum += c_logp_map.get(chem_info.c_term_mod, 0.25)
@@ -459,7 +459,9 @@ def parse_modified_sequence_string(
 def _extract_batch_entries(lines: List[str]) -> List[Tuple[str, str]]:
     entries: List[Tuple[str, str]] = []
     if any(ln.startswith(">") for ln in lines):
-        curr_name, curr_chunks, idx = "Peptide_1", [], 1
+        curr_name = "Peptide_1"
+        curr_chunks: List[str] = []
+        idx = 1
         for ln in lines:
             if ln.startswith(">"):
                 if curr_chunks:
@@ -771,7 +773,7 @@ def get_reference_control_records(
     """
     m_dict = monomer_dict or load_monomer_dictionary()
 
-    controls_spec = [
+    controls_spec: List[Dict[str, Any]] = [
         {
             "id": "ctrl_c0",
             "name": "C0 (Control Negativo)",
@@ -906,7 +908,7 @@ def verify_system_controls(
     )
     apply_viability_filters_to_pool(records, filter_cfg=default_cfg)
 
-    expected = {
+    expected: Dict[str, Dict[str, Any]] = {
         "C0 (Control Negativo)": {"len": 27, "passes": False},
         "C1": {"len": 23, "mw": 2362.98, "q70": 7.09, "pi": 11.58, "boman": 0.08, "hr": 0.52, "ai": 110.43, "passes": True},
         "C2": {"len": 23, "mw": 2374.99, "q70": 7.09, "pi": 11.58, "boman": 0.19, "hr": 0.48, "ai": 101.74, "passes": True},

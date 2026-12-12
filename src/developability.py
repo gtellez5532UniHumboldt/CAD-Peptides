@@ -16,7 +16,7 @@ fisicoquímicos básicos:
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from src.models import DevelopabilityReport
 
@@ -104,7 +104,7 @@ def _is_protease_protected_pos(
 def analyze_proteolytic_cleavage(
     canonical_sequence: str,
     non_natural_positions: Optional[Dict[int, str]] = None,
-) -> Dict[str, object]:
+) -> Dict[str, Any]:
     """
     Escanea sitios de clivaje para Tripsina, Quimotripsina, Elastasa y Pepsina.
     Un corte en el enlace P1-P1' (entre pos i e i+1) se considera protegido si P1 o P1'
@@ -454,7 +454,7 @@ def compute_developability(
         protected_cleavage_sites=int(prot["protected_sites"]),
         proteolysis_density_per_10aa=float(prot["proteolysis_density_per_10aa"]),
         proteolysis_protection_pct=float(prot["proteolysis_protection_pct"]),
-        cleavage_positions=dict(prot["cleavage_positions"]),  # type: ignore[arg-type]
+        cleavage_positions=dict(prot["cleavage_positions"]),
         aggregation_score=agg_mean,
         max_aggregation_window=agg_max,
         aggregation_hotspots=agg_hotspots,

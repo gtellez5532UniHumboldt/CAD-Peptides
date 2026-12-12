@@ -25,11 +25,11 @@ logger = logging.getLogger(__name__)
 
 # Intentar importar umap-learn opcional
 try:
-    import umap  # type: ignore
+    import umap
 
     HAS_UMAP = True
 except Exception:
-    umap = None  # type: ignore
+    umap = None
     HAS_UMAP = False
 
 
@@ -56,11 +56,11 @@ def _create_umap_reducer(
 
 # Intentar importar MiniSom para mapas autoorganizados de Kohonen
 try:
-    from minisom import MiniSom  # type: ignore
+    from minisom import MiniSom
 
     HAS_MINISOM = True
 except Exception:
-    MiniSom = None  # type: ignore
+    MiniSom = None
     HAS_MINISOM = False
 
 
@@ -348,11 +348,11 @@ def _train_som_weights(
         som.train_random(db_scaled, num_iteration=num_iterations)
         weights_scaled = som.get_weights()
 
-        def _get_bmu(vec_s: np.ndarray) -> Tuple[int, int]:
+        def _get_som_bmu(vec_s: np.ndarray) -> Tuple[int, int]:
             w = som.winner(vec_s)
             return int(w[0]), int(w[1])
 
-        return weights_scaled, _get_bmu
+        return weights_scaled, _get_som_bmu
 
     pca = PCA(n_components=2, random_state=random_seed)
     pts = pca.fit_transform(db_scaled)
@@ -363,12 +363,12 @@ def _train_som_weights(
         for iy in range(ny):
             weights_scaled[ix, iy, :] = pca.inverse_transform(np.array([[x_bins[ix], y_bins[iy]]]))[0]
 
-    def _get_bmu(vec_s: np.ndarray) -> Tuple[int, int]:
+    def _get_pca_bmu(vec_s: np.ndarray) -> Tuple[int, int]:
         diffs = np.linalg.norm(weights_scaled - vec_s, axis=2)
         idx = np.unravel_index(np.argmin(diffs), (nx, ny))
         return int(idx[0]), int(idx[1])
 
-    return weights_scaled, _get_bmu
+    return weights_scaled, _get_pca_bmu
 
 
 def _som_target_profile(targeting_mode: str) -> Tuple[Dict[str, float], float, float, float]:

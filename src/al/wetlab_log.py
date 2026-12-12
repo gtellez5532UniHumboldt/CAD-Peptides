@@ -10,11 +10,11 @@ from typing import Any, Dict, Optional, Sequence, Tuple
 from src.storage.migrations import Migration, apply_migrations, safe_add_columns
 
 try:
-    import duckdb  # type: ignore
+    import duckdb
 
     HAS_DUCKDB = True
 except ImportError:
-    duckdb = None  # type: ignore
+    duckdb = None
     HAS_DUCKDB = False
 
 import pandas as pd

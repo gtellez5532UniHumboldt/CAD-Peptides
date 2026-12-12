@@ -8,11 +8,11 @@ import plotly.graph_objects as go
 from src.structure.geometry import Structure3DReport
 
 try:
-    import py3Dmol  # type: ignore
+    import py3Dmol
 
     HAS_PY3DMOL = True
 except ImportError:
-    py3Dmol = None  # type: ignore
+    py3Dmol = None
     HAS_PY3DMOL = False
 
 

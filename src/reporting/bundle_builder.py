@@ -155,8 +155,7 @@ def _append_msa_and_3d_artifacts(
             summary_3d_list.append(rep.to_summary_dict())
         add_fn("modelos_3d_pdb/resumen_3d.json", json.dumps(summary_3d_list, indent=2, ensure_ascii=False))
 
-    has_msa = bool(msa_result is not None and getattr(msa_result, "entries", None))
-    if not has_msa:
+    if msa_result is None or not getattr(msa_result, "entries", None):
         return False
     try:
         from src.msa_alignment import render_rasmol_alignment_html

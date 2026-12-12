@@ -33,8 +33,8 @@ try:
 
     HAS_TORCH = True
 except Exception:  # pragma: no cover
-    torch = None  # type: ignore
-    nn = None  # type: ignore
+    torch = None
+    nn = None
     HAS_TORCH = False
 
 try:
@@ -42,8 +42,8 @@ try:
 
     HAS_TRANSFORMERS = True
 except Exception:  # pragma: no cover
-    EsmModel = None  # type: ignore
-    EsmTokenizer = None  # type: ignore
+    EsmModel = None
+    EsmTokenizer = None
     HAS_TRANSFORMERS = False
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent

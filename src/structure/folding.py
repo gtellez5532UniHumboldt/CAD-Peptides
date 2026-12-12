@@ -18,13 +18,13 @@ from src.structure.geometry import (
 logger = logging.getLogger(__name__)
 
 try:
-    import torch  # type: ignore
-    from transformers import AutoTokenizer as _HFAutoTokenizer  # type: ignore
-    from transformers import EsmForProteinFolding as _HFEsmForProteinFolding  # type: ignore
+    import torch
+    from transformers import AutoTokenizer as _HFAutoTokenizer
+    from transformers import EsmForProteinFolding as _HFEsmForProteinFolding
 
     HAS_LOCAL_ESMFOLD = True
 except ImportError:
-    torch = None  # type: ignore
+    torch = None
     _HFAutoTokenizer = None
     _HFEsmForProteinFolding = None
     HAS_LOCAL_ESMFOLD = False

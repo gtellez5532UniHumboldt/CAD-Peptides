@@ -28,26 +28,26 @@ logger = logging.getLogger(__name__)
 
 # Intentar importar pymoo opcional (operadores discretos, batch Problem, HV, SMS-EMOA, NSGA-III)
 try:
-    from pymoo.algorithms.moo.nsga2 import NSGA2  # type: ignore
-    from pymoo.algorithms.moo.nsga3 import NSGA3  # type: ignore
-    from pymoo.algorithms.moo.sms import SMSEMOA  # type: ignore
-    from pymoo.core.callback import Callback  # type: ignore
-    from pymoo.core.crossover import Crossover  # type: ignore
-    from pymoo.core.duplicate import ElementwiseDuplicateElimination  # type: ignore
-    from pymoo.core.mutation import Mutation  # type: ignore
-    from pymoo.core.problem import Problem  # type: ignore
-    from pymoo.core.sampling import Sampling  # type: ignore
-    from pymoo.indicators.hv import HV  # type: ignore
-    from pymoo.operators.selection.tournament import TournamentSelection  # type: ignore
-    from pymoo.optimize import minimize as pymoo_minimize  # type: ignore
-    from pymoo.util.ref_dirs import get_reference_directions  # type: ignore
+    from pymoo.algorithms.moo.nsga2 import NSGA2
+    from pymoo.algorithms.moo.nsga3 import NSGA3
+    from pymoo.algorithms.moo.sms import SMSEMOA
+    from pymoo.core.callback import Callback
+    from pymoo.core.crossover import Crossover
+    from pymoo.core.duplicate import ElementwiseDuplicateElimination
+    from pymoo.core.mutation import Mutation
+    from pymoo.core.problem import Problem
+    from pymoo.core.sampling import Sampling
+    from pymoo.indicators.hv import HV
+    from pymoo.operators.selection.tournament import TournamentSelection
+    from pymoo.optimize import minimize as pymoo_minimize
+    from pymoo.util.ref_dirs import get_reference_directions
 
     HAS_PYMOO = True
 except Exception:
-    NSGA2 = NSGA3 = SMSEMOA = None  # type: ignore
-    Callback = Crossover = ElementwiseDuplicateElimination = None  # type: ignore
-    Mutation = Problem = Sampling = HV = TournamentSelection = None  # type: ignore
-    pymoo_minimize = get_reference_directions = None  # type: ignore
+    NSGA2 = NSGA3 = SMSEMOA = None
+    Callback = Crossover = ElementwiseDuplicateElimination = None
+    Mutation = Problem = Sampling = HV = TournamentSelection = None
+    pymoo_minimize = get_reference_directions = None
     HAS_PYMOO = False
 
 

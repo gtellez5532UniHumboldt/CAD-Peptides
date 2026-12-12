@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 import numpy as np
 from scipy.cluster.hierarchy import dendrogram, linkage
@@ -24,8 +24,8 @@ try:
 
     HAS_PLOTLY = True
 except ImportError:  # pragma: no cover
-    go = None  # type: ignore
-    make_subplots = None  # type: ignore
+    go = None
+    make_subplots = None
     HAS_PLOTLY = False
 
 
@@ -205,6 +205,9 @@ def plot_chemical_space_2d(
     else:
         sizes = np.full(len(df), 16.0)
 
+    line_colors: Any
+    line_widths: Any
+    opacities: Any
     if sel_set:
         sizes = np.where(is_sel, sizes + 9.0, sizes)
         line_colors = ["#F59E0B" if s else "#1E293B" for s in is_sel]

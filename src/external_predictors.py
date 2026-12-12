@@ -327,7 +327,8 @@ def run_macrel_batch(
         else:
             pending.append((key, clean))
 
-    exe = _sidecar_exe("macrel", "macrel", base) or (Path(shutil.which("macrel")) if shutil.which("macrel") else None)
+    which_macrel = shutil.which("macrel")
+    exe = _sidecar_exe("macrel", "macrel", base) or (Path(which_macrel) if which_macrel else None)
     if not pending or exe is None:
         return out
 
@@ -393,7 +394,8 @@ def run_ampeppy_batch(
         else:
             pending.append((key, clean))
 
-    exe = _sidecar_exe("sk131", "ampep", base) or (Path(shutil.which("ampep")) if shutil.which("ampep") else None)
+    which_ampep = shutil.which("ampep")
+    exe = _sidecar_exe("sk131", "ampep", base) or (Path(which_ampep) if which_ampep else None)
     model_path = base / "repos" / "amPEPpy" / "pretrained_models" / "amPEP.model"
     if not pending or exe is None or not model_path.exists():
         return out

@@ -15,7 +15,7 @@ try:
 
     HAS_PLOTLY = True
 except ImportError:  # pragma: no cover
-    go = None  # type: ignore
+    go = None
     HAS_PLOTLY = False
 
 

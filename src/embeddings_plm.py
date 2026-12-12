@@ -42,7 +42,7 @@ try:
 
     HAS_TORCH = True
 except Exception:
-    torch = None  # type: ignore
+    torch = None
     HAS_TORCH = False
 
 try:
@@ -50,16 +50,16 @@ try:
 
     HAS_TRANSFORMERS = True
 except Exception:
-    AutoTokenizer = None  # type: ignore
-    EsmForMaskedLM = None  # type: ignore
+    AutoTokenizer = None
+    EsmForMaskedLM = None
     HAS_TRANSFORMERS = False
 
 try:
-    import duckdb  # type: ignore
+    import duckdb
 
     HAS_DUCKDB = True
 except Exception:
-    duckdb = None  # type: ignore
+    duckdb = None
     HAS_DUCKDB = False
 
 try:
@@ -68,8 +68,8 @@ try:
 
     HAS_RDKIT_FP = True
 except Exception:
-    Chem = None  # type: ignore
-    rdFingerprintGenerator = None  # type: ignore
+    Chem = None
+    rdFingerprintGenerator = None
     HAS_RDKIT_FP = False
 
 

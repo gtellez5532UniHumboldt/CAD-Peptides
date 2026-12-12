@@ -15,12 +15,12 @@ from src.al.wetlab_log import BAYESIAN_TARGET_FEATURES, BayesianTargetSuggestion
 from src.database_mod3 import _safe_float
 
 try:
-    import optuna  # type: ignore
+    import optuna
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     HAS_OPTUNA = True
 except ImportError:
-    optuna = None  # type: ignore
+    optuna = None
     HAS_OPTUNA = False
 
 

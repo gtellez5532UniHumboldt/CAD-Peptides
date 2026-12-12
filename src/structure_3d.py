@@ -41,7 +41,7 @@ try:
 
     HAS_HTTPX = True
 except ImportError:
-    httpx = None  # type: ignore
+    httpx = None
     HAS_HTTPX = False
 
 

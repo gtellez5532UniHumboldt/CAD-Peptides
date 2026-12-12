@@ -70,7 +70,7 @@ def _run_official_feature_script(script_path: Path, seq_file: Path, work_dir: Pa
         runpy.run_path(str(script_path), run_name="__main__")
     finally:
         sys.argv = orig_argv
-        os.remove = orig_remove  # type: ignore[assignment]
+        os.remove = orig_remove
 
 
 def main() -> int:

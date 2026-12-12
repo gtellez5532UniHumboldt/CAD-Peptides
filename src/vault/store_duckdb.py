@@ -31,11 +31,11 @@ logger = logging.getLogger(__name__)
 
 # Intentar importar duckdb opcional; fallback transparente a sqlite3
 try:
-    import duckdb  # type: ignore
+    import duckdb
 
     HAS_DUCKDB = True
 except Exception:
-    duckdb = None  # type: ignore
+    duckdb = None
     HAS_DUCKDB = False
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent

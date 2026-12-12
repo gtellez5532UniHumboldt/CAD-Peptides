@@ -58,11 +58,11 @@ from src.storage.artifacts import load_verified_joblib, save_verified_joblib
 logger = logging.getLogger(__name__)
 
 try:
-    import lightgbm as lgb  # type: ignore
+    import lightgbm as lgb
 
     HAS_LIGHTGBM = True
 except Exception:
-    lgb = None  # type: ignore
+    lgb = None
     HAS_LIGHTGBM = False
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -831,6 +831,8 @@ class ConformalPLMPredictorSuite:
         log_hc50 = self._predict_log_hc50_raw(X)
 
         # Evaluar Dominio de Aplicabilidad (distancia coseno k-NN en espacio de embeddings)
+        if self.ad_nn is None:
+            raise RuntimeError("Applicability Domain k-NN index is not fitted.")
         ad_query = self._build_ad_space(esm_mat, morgan_mat)
         dists, _ = self.ad_nn.kneighbors(ad_query, n_neighbors=self.ad_k)
         mean_ad_dists = np.mean(dists, axis=1)
