@@ -96,7 +96,7 @@ def test_panel0_ingest_and_sidebar_resets_have_no_widget_state_errors() -> None:
 
 
 def test_all_multipage_views_render_without_exceptions() -> None:
-    """Smoke-test de navegación multipágina por las 7 páginas de st.navigation."""
+    """Smoke-test de navegación multipágina por las 8 páginas de st.navigation."""
     at = AppTest.from_file(APP_PATH, default_timeout=45)
     at.run()
     assert not at.exception
@@ -107,6 +107,7 @@ def test_all_multipage_views_render_without_exceptions() -> None:
         "ui/pages/m3_database.py",
         "ui/pages/p4_mutator.py",
         "ui/pages/p5_validation.py",
+        "ui/pages/p6_autopilot.py",
         "ui/pages/manual.py",
         "ui/pages/p0_ingest.py",
     ):
