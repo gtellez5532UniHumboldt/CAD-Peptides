@@ -38,6 +38,10 @@ jobs:
         run: |
           ruff check app.py src ui scripts tests
 
+      - name: Static type check (mypy)
+        run: |
+          python -m mypy src ui app.py scripts
+
       - name: Run isolated pytest suite with coverage (CPU / without heavy weights)
         env:
           PYTHONDONTWRITEBYTECODE: "1"
