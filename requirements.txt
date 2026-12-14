@@ -20,5 +20,6 @@ umap-learn>=0.5.6
 pymoo>=0.6.1
 matplotlib>=3.8.0
 reportlab>=4.1.0
+openpyxl>=3.1.0
 
 # See requirements-ml.txt for optional Phase 2/3 PLM, CLM, Conformal Prediction & 3D packages.

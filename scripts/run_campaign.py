@@ -121,9 +121,14 @@ def _cmd_run_round(args: argparse.Namespace) -> int:
 def _cmd_ingest_wetlab(args: argparse.Namespace) -> int:
     csv_p = Path(args.csv)
     if not csv_p.exists():
-        print(f"[ERROR] No existe el archivo CSV: {csv_p}", file=sys.stderr)
+        print(f"[ERROR] No existe el archivo experimental: {csv_p}", file=sys.stderr)
         return 1
-    csv_text = csv_p.read_text(encoding="utf-8", errors="replace")
+    if csv_p.suffix.lower() == ".xlsx":
+        from src.active_learning import excel_bytes_to_csv_text
+
+        csv_text = excel_bytes_to_csv_text(csv_p.read_bytes())
+    else:
+        csv_text = csv_p.read_text(encoding="utf-8", errors="replace")
 
     campaigns_root = Path(args.campaigns_root)
     c_dir = campaigns_root / args.campaign_id
@@ -240,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ing = sub.add_parser("ingest-wetlab", help="Ingesta CSV wet-lab, valida snapshot y calibra familia.")
     p_ing.add_argument("--campaign-id", required=True, help="ID de la campaña.")
     p_ing.add_argument("--round", type=int, required=True, help="Ronda evaluada.")
-    p_ing.add_argument("--csv", required=True, help="Ruta al archivo CSV experimental.")
+    p_ing.add_argument("--csv", required=True, help="Ruta al archivo CSV o Excel (.xlsx) experimental.")
     p_ing.add_argument("--retrain-global", action="store_true", help="Recalibrar también la suite PLM global.")
     p_ing.add_argument("--vault-path", default="", help="Ruta custom a PeptideVaultDB.")
     p_ing.add_argument("--assay-log-path", default=str(DEFAULT_WETLAB_DB_PATH), help="Ruta a wetlab_assays.duckdb.")

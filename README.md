@@ -93,6 +93,9 @@ Run the CI-equivalent verification gates:
 ## Documentation
 
 - Full user manual, equations, and workflow reference (Spanish): [`docs/manual_usuario_y_calculos.md`](docs/manual_usuario_y_calculos.md)
+- Per-module 8-section technical & scientific reference reports (Spanish): [`ref/README.md`](ref/README.md)
+- Conformance validation matrix, bias taxonomy & scientific audit (`P0–P2`): [`ref/AUDIT_VALIDACION_Y_SESGOS.md`](ref/AUDIT_VALIDACION_Y_SESGOS.md)
+- Ready-to-use Wet-Lab Excel template & example (`.xlsx`, 3 sheets): [`docs/plantilla_ejemplo_wetlab.xlsx`](docs/plantilla_ejemplo_wetlab.xlsx)
 - Reference database setup & upstream links: [`data/dbs_raw/README.md`](data/dbs_raw/README.md)
 - Academic citations & BibTeX: [`CITATIONS.md`](CITATIONS.md)
 - Third-party software, model, and database licenses: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)

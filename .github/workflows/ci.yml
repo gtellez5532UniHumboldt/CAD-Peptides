@@ -47,4 +47,4 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           PYTHONPATH: "."
         run: |
-          python -m pytest -q tests/ --cov=src --cov-report=term-missing -k "not test_safe_device_detection_and_real_esm2_embeddings_with_duckdb_cache and not test_real_esm2_zero_shot_masked_llr_conservation"
+          python -m pytest -q tests/ --cov=src --cov-report=term-missing --cov-fail-under=85 -k "not test_safe_device_detection_and_real_esm2_embeddings_with_duckdb_cache and not test_real_esm2_zero_shot_masked_llr_conservation"

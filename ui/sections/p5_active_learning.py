@@ -11,6 +11,8 @@ from src.active_learning import (
     HAS_OPTUNA,
     WetLabAssayLog,
     apply_wetlab_evidence_to_pool,
+    build_wetlab_example_workbook_bytes,
+    excel_bytes_to_csv_text,
     generate_wetlab_assay_template_csv,
     ingest_wetlab_results_to_vault,
     parse_wetlab_assay_csv,
@@ -84,18 +86,27 @@ def _render_p5_al_prioritization(ctx: ActivePageContext) -> None:
 
     sel_ids_al = {c.record_id for c in al_cands if c.selected_for_batch}
     batch_recs = [r for r in ctx.filtered_pool if r.id in sel_ids_al]
-    col_tpl1, col_tpl2 = st.columns(2)
+    col_tpl1, col_tpl2, col_tpl3 = st.columns(3)
     with col_tpl1:
         st.download_button(
-            label=f"⬇️ Plantilla Multi-Blanco (MIC Cepas + PBMCs + hRBC) — {al_batch_label}",
+            label=f"⬇️ Plantilla CSV Multi-Blanco — {al_batch_label}",
             data=generate_wetlab_assay_template_csv(batch_recs, batch_id=al_batch_label, template_format="long").encode("utf-8"),
             file_name=f"wetlab_multitarget_{al_batch_label}.csv", mime="text/csv", width="stretch", key="dl_wetlab_tpl_long",
         )
     with col_tpl2:
         st.download_button(
-            label=f"⬇️ Plantilla Resumen (1 Fila / Péptido) — {al_batch_label}",
+            label=f"⬇️ Plantilla CSV Resumen — {al_batch_label}",
             data=generate_wetlab_assay_template_csv(batch_recs, batch_id=al_batch_label, template_format="wide").encode("utf-8"),
             file_name=f"wetlab_summary_{al_batch_label}.csv", mime="text/csv", width="stretch", key="dl_wetlab_tpl_wide",
+        )
+    with col_tpl3:
+        st.download_button(
+            label=f"📊 Plantilla Excel (.xlsx) — {al_batch_label}",
+            data=build_wetlab_example_workbook_bytes(batch_recs, batch_id=al_batch_label, targeting_mode=ctx.filter_config.targeting_mode),
+            file_name=f"wetlab_plantilla_{al_batch_label}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            width="stretch",
+            key="dl_wetlab_tpl_xlsx",
         )
 
 
@@ -118,27 +129,40 @@ def _render_p5_wetlab_ingest(ctx: ActivePageContext) -> None:
     )
     with col_wl1:
         wl_input_source = st.radio(
-            "Origen de datos Wet-Lab:", options=["Pegar CSV", "Subir archivo"], horizontal=True, key="p5_wl_input_source"
+            "Origen de datos Wet-Lab:", options=["Pegar CSV", "Subir archivo (CSV / Excel .xlsx)"], horizontal=True, key="p5_wl_input_source"
         )
         up_wl_csv = (
-            st.file_uploader("Subir CSV de resultados experimentales *wet-lab*:", type=["csv", "tsv"], key="p5_wl_uploader")
-            if wl_input_source == "Subir archivo"
+            st.file_uploader("Subir CSV o Excel (.xlsx) de resultados experimentales *wet-lab*:", type=["csv", "tsv", "xlsx"], key="p5_wl_uploader")
+            if wl_input_source != "Pegar CSV"
             else None
         )
         wl_text_input = (
             st.text_area("Pega aquí el CSV de ensayos experimentales (multi-blanco o resumen):", value=wl_sample, height=165, key="p5_wl_text")
-            if wl_input_source != "Subir archivo"
+            if wl_input_source == "Pegar CSV"
             else ""
         )
     with col_wl2:
         wl_default_batch = st.text_input("Etiqueta de lote por defecto:", value="DBTL-R1", key="p5_wl_batch")
         wl_retrain_flag = st.checkbox("Recalibrar Suite PLM + Conformal 90% inmediatamente tras ingestar", value=True, key="p5_wl_retrain")
+        st.download_button(
+            label="📥 Descargar Excel Ejemplo Wet-Lab (.xlsx)",
+            data=build_wetlab_example_workbook_bytes(),
+            file_name="plantilla_ejemplo_wetlab.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            width="stretch",
+            key="dl_p5_wl_example_xlsx",
+        )
         if st.button("📥 Ingestar Ensayos Wet-Lab en Bóveda", type="primary", width="stretch", key="btn_ingest_wl"):
-            if wl_input_source == "Subir archivo" and up_wl_csv is None:
-                st.error("Sube primero un archivo `.csv` o `.tsv` de ensayos Wet-Lab.")
+            if wl_input_source != "Pegar CSV" and up_wl_csv is None:
+                st.error("Sube primero un archivo `.csv`, `.tsv` o `.xlsx` de ensayos Wet-Lab.")
                 raw_csv = ""
             else:
-                raw_csv = up_wl_csv.read().decode("utf-8", errors="replace") if up_wl_csv is not None else wl_text_input
+                if up_wl_csv is not None and up_wl_csv.name.lower().endswith(".xlsx"):
+                    raw_csv = excel_bytes_to_csv_text(up_wl_csv.getvalue())
+                elif up_wl_csv is not None:
+                    raw_csv = up_wl_csv.read().decode("utf-8", errors="replace")
+                else:
+                    raw_csv = wl_text_input
             parsed_wl, wl_warns = parse_wetlab_assay_csv(raw_csv, default_batch_id=wl_default_batch) if raw_csv.strip() else ([], [])
             for wm in wl_warns[:5]:
                 st.warning(wm)

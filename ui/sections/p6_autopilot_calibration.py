@@ -9,8 +9,13 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.active_learning import DEFAULT_WETLAB_DB_PATH
+from src.active_learning import (
+    DEFAULT_WETLAB_DB_PATH,
+    build_wetlab_example_workbook_bytes,
+    excel_bytes_to_csv_text,
+)
 from src.autopilot_agent import DEFAULT_CAMPAIGNS_ROOT, list_campaigns, load_campaign_round
+from src.models import PeptideRecord
 from src.wetlab_calibration import ingest_campaign_wetlab_results
 from ui.components import style_numeric_dataframe
 from ui.session_schema import ActivePageContext
@@ -128,15 +133,47 @@ def render_p6_calibration_tab(ctx: ActivePageContext) -> None:
     snap_r = round_bundle.get("snapshot", [])
 
     st.markdown("#### Ingestar Resultados Experimentales de la Ronda")
-    wl_src_opt = st.radio("Fuente del CSV experimental:", options=["Subir archivo CSV", "Pegar CSV"], horizontal=True, key="p6_val_csv_src")
+    snap_recs = [
+        PeptideRecord(
+            id=str(sr.get("name") or ""),
+            name=str(sr.get("name") or ""),
+            raw_sequence=str(sr.get("raw_sequence") or sr.get("canonical_sequence") or ""),
+            canonical_sequence=str(sr.get("canonical_sequence") or sr.get("raw_sequence") or ""),
+        )
+        for sr in (snap_r or [])
+    ]
+    st.download_button(
+        label=f"📊 Descargar Plantilla Excel (.xlsx) — {val_cid} R{val_round}",
+        data=build_wetlab_example_workbook_bytes(
+            records=snap_recs or None,
+            batch_id=f"{val_cid}-R{val_round}",
+            campaign_id=str(val_cid),
+            round_num=int(val_round),
+            targeting_mode=str(camp_info.get("targeting_mode") or "MIXED_DUAL"),
+        ),
+        file_name=f"wetlab_plantilla_{val_cid}_R{val_round}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        width="content",
+        key="dl_p6_wl_xlsx",
+    )
+    wl_src_opt = st.radio(
+        "Fuente del archivo experimental:",
+        options=["Subir archivo (CSV / Excel .xlsx)", "Pegar CSV"],
+        horizontal=True,
+        key="p6_val_csv_src",
+    )
     csv_payload = ""
-    if wl_src_opt == "Subir archivo CSV":
+    if wl_src_opt != "Pegar CSV":
         up_csv = st.file_uploader(
-            "Sube el CSV completado con mediciones reales (acepta `>128`, `<2`, `uM`, `ug/mL`):",
-            type=["csv", "tsv"], key="p6_val_csv_up",
+            "Sube el archivo CSV o Excel (.xlsx) completado con mediciones reales (acepta `>128`, `<2`, `uM`, `ug/mL`):",
+            type=["csv", "tsv", "xlsx"],
+            key="p6_val_csv_up",
         )
         if up_csv is not None:
-            csv_payload = up_csv.read().decode("utf-8", errors="replace")
+            if up_csv.name.lower().endswith(".xlsx"):
+                csv_payload = excel_bytes_to_csv_text(up_csv.getvalue())
+            else:
+                csv_payload = up_csv.read().decode("utf-8", errors="replace")
     else:
         sample_rows = []
         for sr in (snap_r or [])[:3]:
